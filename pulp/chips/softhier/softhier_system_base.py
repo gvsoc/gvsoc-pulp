@@ -135,11 +135,19 @@ class SoftHierSystem(gvsoc.systree.Component):
 
         # --- FlooNoC Flex Initialization & Topology Building ---
         # floogen.yml/routing.yml/link_latencies.yml are generated here from
-        # the actual arch (including --config-opt overrides) into the working
-        # directory, so that the target runs from any directory.
+        # the actual arch (including --config-opt overrides) into the work
+        # directory (--work-dir, both gvrun and the legacy gvsoc launcher), so
+        # that the target runs from any directory and runs with different work
+        # directories never share them.
         from pulp.chips.softhier.topologies.gen_floogen_topology import GENERATORS
 
-        topologies_dir = os.path.join(os.getcwd(), 'softhier_topologies')
+        work_dir = None
+        if parser is not None:
+            [args, otherArgs] = parser.parse_known_args()
+            work_dir = getattr(args, 'work_dir', None)
+        if work_dir is None:
+            work_dir = os.getcwd()
+        topologies_dir = os.path.join(os.path.abspath(work_dir), 'softhier_topologies')
         GENERATORS[topology](arch, topologies_dir, topology)
         floogen_path = os.path.join(topologies_dir, f'{topology}.floogen.yml')
         routing_path = os.path.join(topologies_dir, f'{topology}.routing.yml')
