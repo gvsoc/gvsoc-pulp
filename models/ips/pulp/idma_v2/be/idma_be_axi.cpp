@@ -107,6 +107,7 @@ void IDmaBeAxi::reset(bool active)
         while (!this->write_fill_queue.empty()) this->write_fill_queue.pop();
         while (!this->read_push_queue.empty()) this->read_push_queue.pop();
         while (!this->read_ack_queue.empty()) this->read_ack_queue.pop();
+        this->read_order.clear();
 
         for (BurstInfo *info : this->burst_info)
         {
@@ -180,6 +181,7 @@ void IDmaBeAxi::enqueue_burst(uint64_t base, uint64_t size, bool is_write, IdmaT
     info->bytes_issued = 0;
     info->bytes_responded = 0;
     info->bytes_acked = 0;
+    info->bytes_forwarded = 0;
     info->write_pending_acks.clear();
     info->is_write = is_write;
 
@@ -187,6 +189,10 @@ void IDmaBeAxi::enqueue_burst(uint64_t base, uint64_t size, bool is_write, IdmaT
     if (is_write)
     {
         this->write_fill_queue.push(info);
+    }
+    else
+    {
+        this->read_order.push_back(info);
     }
 
     this->update();
@@ -397,20 +403,38 @@ vp::IoRespAck IDmaBeAxi::resp_meth(vp::Block *__this, vp::IoReq *req)
     }
     req->free();
 
-    // The downstream has already paced this at the modeled ready cycle.
-    // Forward straight to the destination BE if it can take the chunk now —
-    // this saves a 1-cycle fsm hop per beat and keeps the steady-state read
-    // pipeline at 1 beat/cycle. When the destination is back-pressured we fall
-    // back to queueing and let fsm_handler drain when it becomes ready.
-    if (self->be->is_ready_to_accept_data(info->transfer))
+    if (info == self->read_order.front())
     {
-        self->read_ack_queue.push({info, beat_size});
-        self->be->write_data(info->transfer, chunk, beat_size);
+        // The downstream has already paced this at the modeled ready cycle.
+        // Forward straight to the destination BE if it can take the chunk now —
+        // this saves a 1-cycle fsm hop per beat and keeps the steady-state read
+        // pipeline at 1 beat/cycle. When the destination is back-pressured we fall
+        // back to queueing and let fsm_handler drain when it becomes ready.
+        info->bytes_forwarded += beat_size;
+        if (self->read_push_queue.empty() && self->be->is_ready_to_accept_data(info->transfer))
+        {
+            self->read_ack_queue.push({info, beat_size});
+            self->be->write_data(info->transfer, chunk, beat_size);
+        }
+        else
+        {
+            self->read_push_queue.push(std::make_tuple(info, chunk, beat_size));
+            self->fsm_event.enqueue();
+        }
+
+        if (info->bytes_forwarded == info->total_size)
+        {
+            self->read_order.pop_front();
+            self->forward_buffered_reads();
+        }
     }
     else
     {
-        self->read_push_queue.push(std::make_tuple(info, chunk, beat_size));
-        self->fsm_event.enqueue();
+        // An older read burst is still being received: keep the beat in the
+        // slot buffer, it is forwarded once the older bursts are
+        self->trace.msg(vp::Trace::LEVEL_TRACE,
+            "Buffering read beat of a younger burst (slot: %ld, offset: 0x%lx, size: 0x%lx)\n",
+            info->burst_id, offset, beat_size);
     }
 
     // Last read response received: we own read_req and free it here (nothing
@@ -422,6 +446,33 @@ vp::IoRespAck IDmaBeAxi::resp_meth(vp::Block *__this, vp::IoReq *req)
     }
 
     return vp::IO_RESP_ACCEPTED;
+}
+
+
+
+void IDmaBeAxi::forward_buffered_reads()
+{
+    // The bursts which became the oldest may have already received data while
+    // they were waiting: queue it, beat by beat, so that the FSM forwards it
+    // at one beat per cycle
+    while (!this->read_order.empty())
+    {
+        BurstInfo *info = this->read_order.front();
+        while (info->bytes_forwarded < info->bytes_responded)
+        {
+            uint64_t size = std::min((uint64_t)this->axi_width,
+                info->bytes_responded - info->bytes_forwarded);
+            this->read_push_queue.push(std::make_tuple(info,
+                this->burst_data[info->burst_id] + info->bytes_forwarded, size));
+            info->bytes_forwarded += size;
+            this->fsm_event.enqueue();
+        }
+        if (info->bytes_forwarded < info->total_size)
+        {
+            break;
+        }
+        this->read_order.pop_front();
+    }
 }
 
 

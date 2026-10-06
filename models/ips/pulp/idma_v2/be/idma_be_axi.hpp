@@ -92,6 +92,10 @@ private:
         uint64_t bytes_buffered = 0;
         uint64_t bytes_issued = 0;
         uint64_t bytes_responded = 0;
+        // Bytes forwarded to the destination BE. Only used by reads: the data
+        // of a burst is forwarded only once all the older read bursts are, see
+        // read_order.
+        uint64_t bytes_forwarded = 0;
         // Bytes the destination BE has acknowledged via write_data_ack(). Only
         // used by reads; the slot is recycled when bytes_acked == total_size.
         uint64_t bytes_acked = 0;
@@ -172,6 +176,15 @@ private:
     // flight downstream. Each write_data_ack() pops the head and charges its
     // size to the slot's bytes_acked.
     std::queue<std::pair<BurstInfo *, uint64_t>> read_ack_queue;
+    // Read bursts in issue order. The data of the read bursts goes to the
+    // destination BE in this order, as on AXI, where the responses of the
+    // read bursts of the iDMA, which all have the same ID, come back in order.
+    // The interconnect may interleave the responses of bursts going to
+    // different targets: the beats of a burst which is not the oldest are
+    // kept in its slot buffer until all the older bursts are forwarded.
+    std::deque<BurstInfo *> read_order;
+    // Forward the buffered data of the read bursts which became the oldest.
+    void forward_buffered_reads();
 
     // v2 deny/retry: when the AXI master gets IO_REQ_DENIED on a send, it
     // suspends issuing until retry_meth() fires.
