@@ -116,7 +116,9 @@ private:
                             unsigned int *tag, unsigned int *line_offset);
 
     void enable(bool e);
-    void flush();
+    // Not flush(), which would override vp::Block::flush, called whenever the
+    // simulation reaches an interactive point (GUI, gdb), and invalidate the cache
+    void flush_cache();
     void flush_line_op(unsigned int addr);
 
     // Derived geometry (computed in the ctor from cfg)
@@ -510,7 +512,7 @@ void SnitchIcache::reset(bool active)
 {
     if (active)
     {
-        this->flush();
+        this->flush_cache();
         this->enabled = true;
         this->refill_event.release();
         this->refill_retry_pending = false;
@@ -1143,7 +1145,7 @@ void SnitchIcache::flush_line_op(unsigned int addr)
 }
 
 
-void SnitchIcache::flush()
+void SnitchIcache::flush_cache()
 {
     this->trace.msg(vp::Trace::LEVEL_INFO, "Flushing whole cache\n");
     for (unsigned int i = 0; i < this->nb_sets; i++)
@@ -1698,7 +1700,7 @@ void SnitchIcache::enable_prefetching_sync(vp::Block *__this, bool active)
 void SnitchIcache::flush_sync(vp::Block *__this, bool active)
 {
     SnitchIcache *_this = (SnitchIcache *)__this;
-    if (active) _this->flush();
+    if (active) _this->flush_cache();
 }
 
 void SnitchIcache::flush_line_sync(vp::Block *__this, bool active)
