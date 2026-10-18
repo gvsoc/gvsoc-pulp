@@ -34,6 +34,7 @@ at when it later loads this same YAML.
 import argparse
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -1041,6 +1042,16 @@ def _compute_spanning_tree_routing_tables(router_names, ni_names, links, nb_node
     return _finalize_routing_tables(routing_tables, id_to_name, "Multi-spanning-tree")
 
 
+def _dump_atomic(path, doc):
+    # Simulations running in parallel from the same directory generate the
+    # same files: each one is written aside and renamed, so that a reader
+    # never sees a partially written file
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
+    with os.fdopen(fd, "w") as f:
+        yaml.safe_dump(doc, f, sort_keys=False)
+    os.replace(tmp_path, path)
+
+
 def _write_and_validate(out_dir, topology_name, floogen_doc, routing_tables, links):
 
     os.makedirs(out_dir, exist_ok=True)
@@ -1053,12 +1064,9 @@ def _write_and_validate(out_dir, topology_name, floogen_doc, routing_tables, lin
     for src_name, dst_name, latency in links:
         link_latencies.setdefault(src_name, {})[dst_name] = latency
 
-    with open(floogen_path, "w") as f:
-        yaml.safe_dump(floogen_doc, f, sort_keys=False)
-    with open(routing_path, "w") as f:
-        yaml.safe_dump(routing_tables, f, sort_keys=False)
-    with open(link_latencies_path, "w") as f:
-        yaml.safe_dump(link_latencies, f, sort_keys=False)
+    _dump_atomic(floogen_path, floogen_doc)
+    _dump_atomic(routing_path, routing_tables)
+    _dump_atomic(link_latencies_path, link_latencies)
 
     # Round-trip validate through floogen's own parser before declaring
     # success, so a schema mistake fails loudly at generation time.
