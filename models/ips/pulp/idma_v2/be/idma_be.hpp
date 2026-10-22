@@ -21,6 +21,7 @@
 #pragma once
 
 #include <vp/vp.hpp>
+#include <vp/signal.hpp>
 #include "../idma.hpp"
 
 class IdmaTransferProducer;
@@ -265,4 +266,15 @@ private:
     // these, regardless of address.
     IdmaBeConsumer *be_read;
     IdmaBeConsumer *be_write;
+
+    // Show where the cutting of the current line into bursts is
+    void update_signals();
+    // GUI signals: address of the next burst on each side and the bytes of
+    // the line left to cut, high-Z once the line is fully cut; burst_wait is
+    // up while a burst is ready to be cut but a side has no free burst slot.
+    vp::Signal<uint32_t> sig_read_addr;
+    vp::Signal<uint32_t> sig_write_addr;
+    vp::Signal<uint32_t> sig_left;
+    vp::Signal<bool> sig_burst_wait;
+    bool shown_wait = false;
 };

@@ -32,7 +32,20 @@ IDmaBeAxi::IDmaBeAxi(vp::Component *idma, std::string itf_name, IdmaBeProducer *
     int64_t burst_queue_size, int64_t burst_size, int64_t axi_width)
 :   Block(idma, itf_name),
     bus(&IDmaBeAxi::retry_meth, &IDmaBeAxi::resp_meth),
-    fsm_event(this, &IDmaBeAxi::fsm_handler)
+    fsm_event(this, &IDmaBeAxi::fsm_handler),
+    wait_event(this, &IDmaBeAxi::wait_handler),
+    sig_ar_addr(*this, "ar_addr", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_ar_size(*this, "ar_size", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_ar_wait(*this, "ar_wait", 1, vp::SignalCommon::ResetKind::HighZ),
+    sig_r_addr(*this, "r_addr", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_r_last(*this, "r_last", 1, vp::SignalCommon::ResetKind::HighZ),
+    sig_r_wait(*this, "r_wait", 1, vp::SignalCommon::ResetKind::HighZ),
+    sig_w_addr(*this, "w_addr", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_w_size(*this, "w_size", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_w_last(*this, "w_last", 1, vp::SignalCommon::ResetKind::HighZ),
+    sig_w_wait(*this, "w_wait", 1, vp::SignalCommon::ResetKind::HighZ),
+    sig_data_wait(*this, "data_wait", 1, vp::SignalCommon::ResetKind::HighZ),
+    sig_b(*this, "b", 8, vp::SignalCommon::ResetKind::HighZ)
 {
     this->be = be;
 
@@ -56,6 +69,7 @@ IDmaBeAxi::IDmaBeAxi(vp::Component *idma, std::string itf_name, IdmaBeProducer *
 
     this->burst_info.resize(this->burst_queue_size);
     this->burst_data.resize(this->burst_queue_size);
+    this->sig_burst.reserve(this->burst_queue_size);
 
     for (int i = 0; i < this->burst_queue_size; i++)
     {
@@ -63,6 +77,8 @@ IDmaBeAxi::IDmaBeAxi(vp::Component *idma, std::string itf_name, IdmaBeProducer *
         info->burst_id = i;
         this->burst_info[i] = info;
         this->burst_data[i] = new uint8_t[AXI_PAGE_SIZE];
+        this->sig_burst.emplace_back(*this, "burst_" + std::to_string(i), 32,
+            vp::SignalCommon::ResetKind::HighZ);
     }
 
     // Data-less request pool (payload size 0), serving the whole-burst read
@@ -134,6 +150,10 @@ void IDmaBeAxi::reset(bool active)
             this->held_write_beat = nullptr;
         }
         this->denied_blocked = false;
+        this->shown_r_wait = false;
+        this->shown_data_wait = false;
+        this->shown_ar_wait = false;
+        this->shown_w_wait = false;
     }
 }
 
@@ -184,6 +204,7 @@ void IDmaBeAxi::enqueue_burst(uint64_t base, uint64_t size, bool is_write, IdmaT
     info->bytes_forwarded = 0;
     info->write_pending_acks.clear();
     info->is_write = is_write;
+    this->sig_burst[info->burst_id].set(base);
 
     this->pending_bursts.push(info);
     if (is_write)
@@ -273,10 +294,24 @@ bool IDmaBeAxi::issue_beat()
             // calibrated timings were pinned with it.
             this->held_write_beat = beat;
             this->denied_blocked = true;
+            this->sig_w_wait.set(true);
+            this->shown_w_wait = true;
             this->trace.msg(vp::Trace::LEVEL_TRACE,
                 "Write beat denied by AXI (slot: %d)\n", slot_idx);
             return false;
         }
+        if (this->shown_w_wait)
+        {
+            this->sig_w_wait.release();
+            this->shown_w_wait = false;
+        }
+        this->sig_w_addr.set_and_release(info->base + info->bytes_issued);
+        this->sig_w_size.set_and_release(beat_size);
+        if (is_last)
+        {
+            this->sig_w_last.set_and_release(true);
+        }
+
         if (status == vp::IO_REQ_DONE)
         {
             // Inline burst ack (only legal on the last beat, or as the
@@ -342,10 +377,20 @@ bool IDmaBeAxi::issue_beat()
         if (status == vp::IO_REQ_DENIED)
         {
             this->denied_blocked = true;
+            this->sig_ar_wait.set(true);
+            this->shown_ar_wait = true;
             this->trace.msg(vp::Trace::LEVEL_TRACE,
                 "Read burst denied by AXI (slot: %d)\n", slot_idx);
             return false;   // keep info->read_req for the retry
         }
+
+        if (this->shown_ar_wait)
+        {
+            this->sig_ar_wait.release();
+            this->shown_ar_wait = false;
+        }
+        this->sig_ar_addr.set_and_release(info->base);
+        this->sig_ar_size.set_and_release(info->total_size);
 
         // Accepted. We keep ownership of read_req (initiator-owned convention):
         // nothing downstream frees it; we free it on the last read response.
@@ -389,6 +434,11 @@ vp::IoRespAck IDmaBeAxi::resp_meth(vp::Block *__this, vp::IoReq *req)
     }
 
     info->bytes_responded += beat_size;
+    self->sig_r_addr.set_and_release(req->get_addr());
+    if (info->bytes_responded == info->total_size)
+    {
+        self->sig_r_last.set_and_release(true);
+    }
 
     // Read beat: a distinct allocator-backed object whose co-allocated payload
     // carries the data (our read_req is data-less and never round-tripped).
@@ -494,6 +544,8 @@ void IDmaBeAxi::complete_write_burst(BurstInfo *info, vp::IoRespStatus status)
     }
 
     (void)status;
+    this->sig_burst[info->burst_id].release();
+    this->sig_b.set_and_release(info->burst_id);
     this->free_bursts.push(info);
     this->be->update();
 }
@@ -581,6 +633,7 @@ void IDmaBeAxi::write_data_ack(uint8_t *data)
     {
         this->trace.msg(vp::Trace::LEVEL_TRACE,
             "Acknowledged read burst (slot: %ld)\n", info->burst_id);
+        this->sig_burst[info->burst_id].release();
         this->free_bursts.push(info);
         this->be->update();
     }
@@ -644,6 +697,70 @@ void IDmaBeAxi::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         }
         // If BE not ready, leave the queue alone — be->update() will nudge us
         // when it becomes ready.
+    }
+
+    _this->update_signals();
+}
+
+
+
+// Received data waiting for the destination. The FSM runs again when it
+// becomes ready.
+bool IDmaBeAxi::r_waiting()
+{
+    return !this->read_push_queue.empty()
+        && !this->be->is_ready_to_accept_data(std::get<0>(this->read_push_queue.front())->transfer);
+}
+
+
+
+// Write burst at the head with all its buffered data sent. The FSM runs again
+// when write_data() brings more.
+bool IDmaBeAxi::data_waiting()
+{
+    if (this->pending_bursts.empty())
+    {
+        return false;
+    }
+    BurstInfo *info = this->pending_bursts.front();
+    return info->is_write && info->bytes_issued >= info->bytes_buffered;
+}
+
+
+
+void IDmaBeAxi::update_signals()
+{
+    bool r_wait = this->r_waiting(), data_wait = this->data_waiting();
+    if (!r_wait && this->shown_r_wait)
+    {
+        this->sig_r_wait.release();
+        this->shown_r_wait = false;
+    }
+    if (!data_wait && this->shown_data_wait)
+    {
+        this->sig_data_wait.release();
+        this->shown_data_wait = false;
+    }
+    if ((r_wait && !this->shown_r_wait) || (data_wait && !this->shown_data_wait))
+    {
+        this->wait_event.enqueue(1);
+    }
+}
+
+
+
+void IDmaBeAxi::wait_handler(vp::Block *__this, vp::ClockEvent *event)
+{
+    IDmaBeAxi *_this = (IDmaBeAxi *)__this;
+    if (_this->r_waiting() && !_this->shown_r_wait)
+    {
+        _this->sig_r_wait.set(true);
+        _this->shown_r_wait = true;
+    }
+    if (_this->data_waiting() && !_this->shown_data_wait)
+    {
+        _this->sig_data_wait.set(true);
+        _this->shown_data_wait = true;
     }
 }
 

@@ -21,6 +21,7 @@
 #pragma once
 
 #include <vp/vp.hpp>
+#include <vp/signal.hpp>
 #include "../idma.hpp"
 
 
@@ -77,4 +78,17 @@ private:
     uint64_t current_dst;
     // Current replication of the current transfer, updated each time a burst is sent
     uint64_t current_reps;
+    // Lines of the current transfer handed to the back-end so far
+    uint64_t nb_handed = 0;
+
+    // GUI signals. queue is the number of transfers waiting or being cut; the
+    // others follow the transfer being cut, from its first line to its
+    // completion, and are high-Z otherwise: line is the line last handed to
+    // the back-end (from 0), lines_left how many remain, src and dst its
+    // addresses.
+    vp::Signal<uint32_t> sig_queue;
+    vp::Signal<uint32_t> sig_line;
+    vp::Signal<uint32_t> sig_lines_left;
+    vp::Signal<uint32_t> sig_src;
+    vp::Signal<uint32_t> sig_dst;
 };

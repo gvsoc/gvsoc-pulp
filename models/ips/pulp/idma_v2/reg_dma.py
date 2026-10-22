@@ -158,6 +158,7 @@ class RegDmaV2(gvsoc.systree.Component):
         # Remember axi_width on the Python object — the o_AXI_* methods
         # declare beat-mode bindings against this.
         self._axi_width = config.axi_width
+        self._burst_queue_size = config.burst_queue_size
 
     def i_INPUT(self) -> gvsoc.systree.SlaveItf:
         """Returns the io_v2 register-file slave port.
@@ -214,8 +215,18 @@ class RegDmaV2(gvsoc.systree.Component):
         active = Signal(self, parent_signal, name=self.name, path='fe/busy', groups='regmap',
             display=DisplayLogicBox('ACTIVE'))
 
+        # The completion: the interrupt, the ID counted done and the last one
+        _ = Signal(self, active, name='irq', path='fe/irq', groups='regmap',
+            display=DisplayPulse())
+        _ = Signal(self, active, name='done', path='fe/done', groups='regmap',
+            display=DisplayPulse())
+        _ = Signal(self, active, name='completed_id', path='fe/completed_id', groups='regmap')
+        # A trigger refused because the transfer queue is full
+        _ = Signal(self, active, name='queue_full', path='fe/do_transfer_grant',
+            groups='regmap', display=DisplayLogicBox('FULL'))
+
         # This shows details about all the transfers which are queued to the DMA
-        queue = Signal(self, active, name='queue')
+        queue = Signal(self, active, name='queue', path='me/queue', groups='regmap')
         _ = Signal(self, queue, name='source', path='fe/src', groups='regmap')
         _ = Signal(self, queue, name='dest', path='fe/dst', groups='regmap')
         _ = Signal(self, queue, name='length', path='fe/length', groups='regmap')
@@ -224,3 +235,49 @@ class RegDmaV2(gvsoc.systree.Component):
         _ = Signal(self, queue, name='reps', path='fe/reps', groups='regmap')
         _ = Signal(self, queue, name='id', path='fe/id', groups='regmap',
             display=DisplayPulse())
+
+        # Where the transfer is: the line handed to the back-end, and the burst
+        # the back-end comes to on each side
+        progress = Signal(self, active, name='progress', path='me/line', groups='regmap')
+        _ = Signal(self, progress, name='lines_left', path='me/lines_left', groups='regmap')
+        _ = Signal(self, progress, name='src', path='me/src', groups='regmap')
+        _ = Signal(self, progress, name='dst', path='me/dst', groups='regmap')
+        _ = Signal(self, progress, name='read_addr', path='be/read_addr', groups='regmap')
+        _ = Signal(self, progress, name='write_addr', path='be/write_addr', groups='regmap')
+        _ = Signal(self, progress, name='left', path='be/left', groups='regmap')
+        # A burst is ready but no burst slot is free on one side
+        _ = Signal(self, progress, name='burst_wait', path='be/burst_wait', groups='regmap',
+            display=DisplayLogicBox('WAIT'))
+
+        # The buses
+        axi_read = Signal(self, active, name='axi_read', path='axi_read/r_addr', groups='regmap')
+        _ = Signal(self, axi_read, name='ar_addr', path='axi_read/ar_addr', groups='regmap')
+        _ = Signal(self, axi_read, name='ar_size', path='axi_read/ar_size', groups='regmap')
+        _ = Signal(self, axi_read, name='ar_wait', path='axi_read/ar_wait', groups='regmap',
+            display=DisplayLogicBox('WAIT'))
+        _ = Signal(self, axi_read, name='r_last', path='axi_read/r_last', groups='regmap',
+            display=DisplayPulse())
+        _ = Signal(self, axi_read, name='r_wait', path='axi_read/r_wait', groups='regmap',
+            display=DisplayLogicBox('WAIT'))
+        bursts = Signal(self, axi_read, name='bursts')
+        for slot in range(self._burst_queue_size):
+            _ = Signal(self, bursts, name=f'burst_{slot}', path=f'axi_read/burst_{slot}',
+                groups='regmap')
+
+        axi_write = Signal(self, active, name='axi_write', path='axi_write/w_addr',
+            groups='regmap')
+        _ = Signal(self, axi_write, name='w_size', path='axi_write/w_size', groups='regmap')
+        _ = Signal(self, axi_write, name='w_last', path='axi_write/w_last', groups='regmap',
+            display=DisplayPulse())
+        _ = Signal(self, axi_write, name='w_wait', path='axi_write/w_wait', groups='regmap',
+            display=DisplayLogicBox('WAIT'))
+        _ = Signal(self, axi_write, name='data_wait', path='axi_write/data_wait',
+            groups='regmap', display=DisplayLogicBox('EMPTY'))
+        _ = Signal(self, axi_write, name='b', path='axi_write/b', groups='regmap',
+            display=DisplayPulse())
+        bursts = Signal(self, axi_write, name='bursts')
+        for slot in range(self._burst_queue_size):
+            _ = Signal(self, bursts, name=f'burst_{slot}', path=f'axi_write/burst_{slot}',
+                groups='regmap')
+
+        return active

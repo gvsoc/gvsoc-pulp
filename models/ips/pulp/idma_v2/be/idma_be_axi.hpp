@@ -26,6 +26,7 @@
 #include <vector>
 #include <vp/vp.hpp>
 #include <vp/itf/io_v2.hpp>
+#include <vp/signal.hpp>
 #include "../idma.hpp"
 #include "idma_be.hpp"
 
@@ -193,4 +194,46 @@ private:
     // Complete a write burst: drain the whole source-chunk ack FIFO in
     // order, recycle the slot, and nudge the central BE.
     void complete_write_burst(BurstInfo *info, vp::IoRespStatus status);
+
+    // Update the GUI signals which follow the state of the queues. A wait is
+    // only shown if it is still there the next cycle (wait_handler): while
+    // streaming, the data of a beat normally comes in the cycle after the
+    // previous one was sent.
+    void update_signals();
+    bool r_waiting();
+    bool data_waiting();
+    static void wait_handler(vp::Block *__this, vp::ClockEvent *event);
+    vp::ClockEvent wait_event;
+
+    // GUI signals, high-Z when nothing happens. The block is used for one
+    // direction, reads on axi_read, writes on axi_write, the signals of the
+    // other direction stay high-Z.
+    // Reads: ar_addr / ar_size pulse when a burst is taken by the bus, ar_wait
+    // is up while the bus refuses it; r_addr pulses on every response beat
+    // (r_last on the last one of a burst), r_wait is up while the received
+    // data waits for the destination.
+    vp::Signal<uint32_t> sig_ar_addr;
+    vp::Signal<uint32_t> sig_ar_size;
+    vp::Signal<bool> sig_ar_wait;
+    vp::Signal<uint32_t> sig_r_addr;
+    vp::Signal<bool> sig_r_last;
+    vp::Signal<bool> sig_r_wait;
+    // Writes: w_addr / w_size pulse on every data beat the bus takes (w_last
+    // on the last one of a burst), w_wait is up while the bus refuses a beat,
+    // data_wait while the burst at the head has no data to send yet; b pulses
+    // with the slot of a burst when it is acknowledged.
+    vp::Signal<uint32_t> sig_w_addr;
+    vp::Signal<uint32_t> sig_w_size;
+    vp::Signal<bool> sig_w_last;
+    vp::Signal<bool> sig_w_wait;
+    vp::Signal<bool> sig_data_wait;
+    vp::Signal<uint32_t> sig_b;
+    // burst[slot] holds the address of a burst from its enqueue to the release
+    // of its slot.
+    std::vector<vp::Signal<uint32_t>> sig_burst;
+    // Their current state, so that they are only driven when it changes
+    bool shown_r_wait = false;
+    bool shown_data_wait = false;
+    bool shown_ar_wait = false;
+    bool shown_w_wait = false;
 };

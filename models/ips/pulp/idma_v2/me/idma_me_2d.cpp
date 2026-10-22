@@ -25,7 +25,12 @@
 IDmaMe2D::IDmaMe2D(vp::Component *idma, IdmaTransferProducer *fe, IdmaTransferConsumer *be,
     int64_t transfer_queue_size)
 :   Block(idma, "me"),
-    fsm_event(this, &IDmaMe2D::fsm_handler)
+    fsm_event(this, &IDmaMe2D::fsm_handler),
+    sig_queue(*this, "queue", 8, true, 0),
+    sig_line(*this, "line", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_lines_left(*this, "lines_left", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_src(*this, "src", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_dst(*this, "dst", 32, vp::SignalCommon::ResetKind::HighZ)
 {
     // Frontend and backend will be used later for interaction
     this->fe = fe;
@@ -50,6 +55,7 @@ void IDmaMe2D::enqueue_transfer(IdmaTransfer *transfer)
 
     // Enqueue the transfer
     this->transfer_queue.push(transfer);
+    this->sig_queue.set(this->transfer_queue.size());
 
     // And trigger the FSM to check if the transfer must be handled
     this->fsm_event.enqueue();
@@ -74,6 +80,14 @@ void IDmaMe2D::ack_transfer(IdmaTransfer *transfer)
     // And terminate the transfer if all bursts have been sent and no more burst is pending
     if (transfer->parent->bursts_sent && transfer->parent->nb_bursts == 0)
     {
+        if (this->current_transfer == NULL)
+        {
+            // No other transfer has started meanwhile
+            this->sig_line.release();
+            this->sig_lines_left.release();
+            this->sig_src.release();
+            this->sig_dst.release();
+        }
         this->fe->ack_transfer(transfer->parent);
     }
 
@@ -97,6 +111,7 @@ void IDmaMe2D::reset(bool active)
 
         // Clear current transfer
         this->current_transfer = NULL;
+        this->nb_handed = 0;
     }
 }
 
@@ -120,6 +135,7 @@ void IDmaMe2D::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         {
             _this->current_reps = 1;
         }
+        _this->nb_handed = 0;
     }
 
     // Check if we can extract a burst from the current transfer
@@ -136,6 +152,11 @@ void IDmaMe2D::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         burst->size = _this->current_transfer->size;
         _this->current_reps--;
 
+        _this->sig_line.set(_this->nb_handed++);
+        _this->sig_lines_left.set(_this->current_reps);
+        _this->sig_src.set(burst->src);
+        _this->sig_dst.set(burst->dst);
+
         if (_this->current_reps == 0)
         {
             // End of transfer, mark it as fully sent
@@ -144,6 +165,7 @@ void IDmaMe2D::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
             // And remove it
             _this->current_transfer = NULL;
             _this->transfer_queue.pop();
+            _this->sig_queue.set(_this->transfer_queue.size());
 
             // Update frontend in case it has a transfer to queue
             _this->fe->update();

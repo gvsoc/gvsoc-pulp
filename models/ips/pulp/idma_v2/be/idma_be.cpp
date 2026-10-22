@@ -26,7 +26,11 @@
 IDmaBe::IDmaBe(vp::Component *idma, IdmaTransferProducer *me,
     IdmaBeConsumer *be_read, IdmaBeConsumer *be_write)
 :   Block(idma, "be"),
-    fsm_event(this, &IDmaBe::fsm_handler)
+    fsm_event(this, &IDmaBe::fsm_handler),
+    sig_read_addr(*this, "read_addr", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_write_addr(*this, "write_addr", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_left(*this, "left", 32, vp::SignalCommon::ResetKind::HighZ),
+    sig_burst_wait(*this, "burst_wait", 1, vp::SignalCommon::ResetKind::HighZ)
 {
     // Middle-end and backend protocols will be used later for interaction
     this->me = me;
@@ -65,6 +69,7 @@ void IDmaBe::enqueue_transfer(IdmaTransfer *transfer)
     this->current_transfer_dst = transfer->dst;
     this->current_transfer_src_be = this->get_be_consumer(transfer->src, transfer->size, true);
     this->current_transfer_dst_be = this->get_be_consumer(transfer->dst, transfer->size, false);
+    this->update_signals();
 
     // Trigger FSM
     this->fsm_event.enqueue();
@@ -119,6 +124,7 @@ void IDmaBe::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         _this->current_transfer_size -= burst_size;
         _this->current_transfer_src += burst_size;
         _this->current_transfer_dst += burst_size;
+        _this->update_signals();
 
         // Retry to send a burst in the next cycle
         _this->fsm_event.enqueue();
@@ -128,6 +134,35 @@ void IDmaBe::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
             // In case the transfer is finished, the middle-end may push a new one
             _this->me->update();
         }
+    }
+
+    // A burst is ready to be cut but a side has no free slot. The FSM runs
+    // again when a slot is freed, through update().
+    bool wait = _this->current_transfer_size > 0
+        && (!_this->current_transfer_src_be->can_accept_burst()
+        || !_this->current_transfer_dst_be->can_accept_burst());
+    if (wait != _this->shown_wait)
+    {
+        if (wait) _this->sig_burst_wait.set(true); else _this->sig_burst_wait.release();
+        _this->shown_wait = wait;
+    }
+}
+
+
+
+void IDmaBe::update_signals()
+{
+    if (this->current_transfer_size > 0)
+    {
+        this->sig_read_addr.set(this->current_transfer_src);
+        this->sig_write_addr.set(this->current_transfer_dst);
+        this->sig_left.set(this->current_transfer_size);
+    }
+    else
+    {
+        this->sig_read_addr.release();
+        this->sig_write_addr.release();
+        this->sig_left.release();
     }
 }
 
@@ -201,5 +236,6 @@ void IDmaBe::reset(bool active)
     {
         this->current_transfer_size = 0;
         this->prev_transfer_src_be = NULL;
+        this->shown_wait = false;
     }
 }

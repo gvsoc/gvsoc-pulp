@@ -41,7 +41,9 @@ IDmaFeReg::IDmaFeReg(vp::Component *idma, IdmaTransferConsumer *me)
     trace_src_stride(*this, "src_stride", 32, vp::SignalCommon::ResetKind::HighZ),
     trace_dst_stride(*this, "dst_stride", 32, vp::SignalCommon::ResetKind::HighZ),
     trace_reps(*this, "reps", 32, vp::SignalCommon::ResetKind::HighZ),
-    trace_id(*this, "id", 1, vp::SignalCommon::ResetKind::HighZ)
+    trace_id(*this, "id", 32, vp::SignalCommon::ResetKind::HighZ),
+    trace_done(*this, "done", 32, vp::SignalCommon::ResetKind::HighZ),
+    trace_irq(*this, "irq", 1, vp::SignalCommon::ResetKind::HighZ)
 {
     // Middle-end will be used later for interaction
     this->me = me;
@@ -190,6 +192,7 @@ uint32_t IDmaFeReg::enqueue_copy()
 void IDmaFeReg::ack_transfer(IdmaTransfer *transfer)
 {
     this->completed_id.inc(1);
+    this->trace_done.set_and_release(this->completed_id.get());
     delete transfer;
 
     if (this->completed_id == this->next_transfer_id - 1)
@@ -197,6 +200,7 @@ void IDmaFeReg::ack_transfer(IdmaTransfer *transfer)
         this->trace_busy = false;
     }
 
+    this->trace_irq.set_and_release(true);
     if (this->irq_itf.is_bound())
     {
         this->irq_itf.sync(true);

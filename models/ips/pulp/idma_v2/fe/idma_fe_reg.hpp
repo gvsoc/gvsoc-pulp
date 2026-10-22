@@ -93,4 +93,8 @@ private:
     vp::Signal<uint32_t> trace_dst_stride;
     vp::Signal<uint32_t> trace_reps;
     vp::Signal<uint32_t> trace_id;
+    // Pulses with the ID of a transfer when it is counted done
+    vp::Signal<uint32_t> trace_done;
+    // Pulse of the completion interrupt
+    vp::Signal<bool> trace_irq;
 };
