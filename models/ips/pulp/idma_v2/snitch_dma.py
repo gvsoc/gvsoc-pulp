@@ -90,6 +90,10 @@ class SnitchDmaV2(gvsoc.systree.Component):
     ``axi_width``
         Width of the AXI bus in bytes. Used as the beat size on the
         AXI back-end. Default 8.
+    ``top_source``
+        Source file with the ``gv_new`` of the model. Another one gives a
+        variant of the Xdma front-end, instantiating the ``SnitchDma``
+        template of ``snitch_dma.hpp`` with it. Default ``snitch_dma.cpp``.
 
     Example
     ~~~~~~~
@@ -112,7 +116,8 @@ class SnitchDmaV2(gvsoc.systree.Component):
             transfer_queue_size: int=8,
             burst_queue_size: int=8,
             burst_size: int=0,
-            axi_width: int=8):
+            axi_width: int=8,
+            top_source: str='ips/pulp/idma_v2/snitch_dma.cpp'):
 
         super().__init__(parent, name, config=RegDmaConfig(
             transfer_queue_size=transfer_queue_size, burst_queue_size=burst_queue_size,
@@ -121,7 +126,7 @@ class SnitchDmaV2(gvsoc.systree.Component):
         self._axi_width = axi_width
 
         self.add_sources([
-            'ips/pulp/idma_v2/snitch_dma.cpp',
+            top_source,
             'ips/pulp/idma_v2/fe/idma_fe_xdma.cpp',
             'ips/pulp/idma_v2/me/idma_me_2d.cpp',
             'ips/pulp/idma_v2/be/idma_be.cpp',
@@ -145,6 +150,16 @@ class SnitchDmaV2(gvsoc.systree.Component):
         """
         self.itf_bind('offload_grant', itf,
             signature='wire<IssOffloadInsnGrant<uint32_t>*>')
+
+    def o_AXI_READ(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the system-side AXI read master to ``itf``, as
+        :meth:`RegDmaV2.o_AXI_READ`."""
+        self.itf_bind('axi_read', itf, signature=IoV2Beat(self._axi_width))
+
+    def o_AXI_WRITE(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the system-side AXI write master to ``itf``, as
+        :meth:`RegDmaV2.o_AXI_WRITE`."""
+        self.itf_bind('axi_write', itf, signature=IoV2Beat(self._axi_width))
 
     def o_AXI(self, itf: gvsoc.systree.SlaveItf):
         """Convenience binding — wires both ``axi_read`` and ``axi_write``

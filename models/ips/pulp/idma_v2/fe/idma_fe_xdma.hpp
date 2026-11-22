@@ -52,6 +52,14 @@ private:
     static void offload_sync(vp::Block *__this, IssOffloadInsn<uint32_t> *insn);
     // Enqueue a transfer using the current values of the registers
     uint32_t enqueue_copy(uint32_t config, uint32_t size, bool &granted);
+
+protected:
+    // Called for the instructions the Xdma extension does not have, for a
+    // front-end extending it. Nothing is done by default.
+    virtual void custom_insn(IssOffloadInsn<uint32_t> *insn) {}
+    // Called when a transfer completes, once counted, for a front-end extending
+    // it
+    virtual void transfer_done() {}
     // Return status
     uint32_t get_status(uint32_t status);
 

@@ -106,6 +106,9 @@ void IDmaFeXdma::offload_sync(vp::Block *__this, IssOffloadInsn<uint32_t> *insn)
             //     insn->arg_b);
             insn->result = _this->get_status(insn->arg_b);
             break;
+        default:
+            _this->custom_insn(insn);
+            break;
     }
 }
 
@@ -184,6 +187,8 @@ void IDmaFeXdma::ack_transfer(IdmaTransfer *transfer)
 {
     this->completed_id.inc(1);
     delete transfer;
+
+    this->transfer_done();
 }
 
 

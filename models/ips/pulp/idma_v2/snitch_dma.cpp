@@ -18,54 +18,11 @@
  * Authors: Germain Haugou, ETH Zurich (germain.haugou@iis.ee.ethz.ch)
  */
 
-#include <vp/vp.hpp>
-#include <ips/pulp/idma_v2/reg_dma_config/reg_dma_config.hpp>
-#include "fe/idma_fe_xdma.hpp"
-#include "me/idma_me_2d.hpp"
-#include "be/idma_be.hpp"
-#include "be/idma_be_axi.hpp"
+#include "snitch_dma.hpp"
 
-
-
-/**
- * @brief Snitch DMA
- *
- * This puts together:
- *   - Xdma front-end to handle xdma custom instructions from snitch core
- *   - 2D middle end to add support for 2D transfers
- *   - AXI read/write back-ends used for every transfer (the iDMA's only
- *     egress is the AXI master pair, matching RTL)
- */
-class SnitchDma : public vp::Component
-{
-public:
-    SnitchDma(vp::ComponentConf &config);
-
-private:
-    RegDmaConfig cfg;
-    IDmaFeXdma fe;
-    IDmaMe2D me;
-    IDmaBeAxi be_axi_read;
-    IDmaBeAxi be_axi_write;
-    IDmaBe be;
-};
-
-
-
-SnitchDma::SnitchDma(vp::ComponentConf &config)
-    : vp::Component(config, this->cfg),
-    fe(this, &this->me),
-    me(this, &this->fe, &this->be, this->cfg.transfer_queue_size),
-    be_axi_read(this, "axi_read", &this->be, this->cfg.burst_queue_size, this->cfg.burst_size,
-        this->cfg.axi_width),
-    be_axi_write(this, "axi_write", &this->be, this->cfg.burst_queue_size, this->cfg.burst_size,
-        this->cfg.axi_width),
-    be(this, &this->me, &this->be_axi_read, &this->be_axi_write)
-{
-}
 
 
 extern "C" vp::Component *gv_new(vp::ComponentConf &config)
 {
-    return new SnitchDma(config);
+    return new SnitchDma<>(config);
 }
