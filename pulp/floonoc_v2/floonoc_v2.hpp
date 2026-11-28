@@ -58,16 +58,88 @@ static inline int floonoc_xy_node_y(int node_id)
 
 /**
  * Collective operations of a flit (the RTL floo_pkg::collect_op_e, 4 bits,
- * also the collective_op of the AXI user field). Only the wide multicast
- * is modelled: a write with the Multicast op goes to every node whose ID
- * matches its destination outside the bits of its collective mask, and the
- * B of each of them comes back as CollectB, merged by the routers into one.
+ * also the collective_op of the AXI user field).
+ * - Multicast: a write goes to every node whose ID matches its destination
+ *   outside the bits of its collective mask, and the B of each of them comes
+ *   back as CollectB, merged by the routers into one.
+ * - Reductions (LsbAnd and the Int* ops, narrow writes): every member, a
+ *   node whose ID matches the source's outside the mask bits, writes to the
+ *   same address of one of them, the destination. The routers merge their
+ *   flits on the way, the AWs (SelectAW for LsbAnd, SeqAW for the others)
+ *   keeping one of them, the Ws reducing their data, and the destination's
+ *   B goes back to every member as a Multicast.
+ * The parallel ops (LsbAnd, SelectAW, CollectB) merge every expected input
+ * at once, without a cycle; the sequential ones (the Int* ops, SeqAW) two
+ * inputs, through the ALU of the router.
  */
 static constexpr int FLOONOC_COLL_UNICAST = 0;
 static constexpr int FLOONOC_COLL_MULTICAST = 1;
+static constexpr int FLOONOC_COLL_LSB_AND = 2;
+static constexpr int FLOONOC_COLL_INT_ADD = 7;
+static constexpr int FLOONOC_COLL_INT_MUL = 8;
+static constexpr int FLOONOC_COLL_INT_MIN_S = 9;
+static constexpr int FLOONOC_COLL_INT_MIN_U = 10;
+static constexpr int FLOONOC_COLL_INT_MAX_S = 11;
+static constexpr int FLOONOC_COLL_INT_MAX_U = 12;
+static constexpr int FLOONOC_COLL_SELECT_AW = 13;
 static constexpr int FLOONOC_COLL_COLLECT_B = 14;
+static constexpr int FLOONOC_COLL_SEQ_AW = 15;
 // Bits of the collective_op in the AXI user field, under collective_mask.
 static constexpr int FLOONOC_COLL_OP_BITS = 4;
+
+static inline bool floonoc_coll_is_int(int op)
+{
+    return op >= FLOONOC_COLL_INT_ADD && op <= FLOONOC_COLL_INT_MAX_U;
+}
+
+// A reduction op of the user field (the W flits keep it).
+static inline bool floonoc_coll_is_reduction(int op)
+{
+    return op == FLOONOC_COLL_LSB_AND || floonoc_coll_is_int(op);
+}
+
+static inline bool floonoc_coll_is_parallel(int op)
+{
+    return op == FLOONOC_COLL_LSB_AND || op == FLOONOC_COLL_SELECT_AW ||
+        op == FLOONOC_COLL_COLLECT_B;
+}
+
+static inline bool floonoc_coll_is_sequential(int op)
+{
+    return floonoc_coll_is_int(op) || op == FLOONOC_COLL_SEQ_AW;
+}
+
+/**
+ * The integer reduction of two write data words, as the RTL
+ * floo_reduction_alu: on their low 32 bits, signed or unsigned, the 32-bit
+ * result sign-extended to the size of the data (at most 8 bytes,
+ * little-endian, the rest left as the first operand's).
+ */
+static inline void floonoc_coll_int_reduce(int op, uint8_t *data, const uint8_t *other,
+    uint64_t size)
+{
+    uint32_t a = 0, b = 0;
+    for (uint64_t i = 0; i < 4 && i < size; i++)
+    {
+        a |= (uint32_t)data[i] << (8 * i);
+        b |= (uint32_t)other[i] << (8 * i);
+    }
+    uint32_t r;
+    switch (op)
+    {
+        case FLOONOC_COLL_INT_ADD: r = a + b; break;
+        case FLOONOC_COLL_INT_MUL: r = a * b; break;
+        case FLOONOC_COLL_INT_MIN_S: r = (int32_t)a < (int32_t)b ? a : b; break;
+        case FLOONOC_COLL_INT_MIN_U: r = a < b ? a : b; break;
+        case FLOONOC_COLL_INT_MAX_S: r = (int32_t)a > (int32_t)b ? a : b; break;
+        default: r = a > b ? a : b; break;
+    }
+    uint64_t result = (uint64_t)(int64_t)(int32_t)r;
+    for (uint64_t i = 0; i < 8 && i < size; i++)
+    {
+        data[i] = result >> (8 * i);
+    }
+}
 
 /**
  * Subclass of v2 vp::IoReq used to carry per-mesh metadata that the v1 model
@@ -119,9 +191,12 @@ public:
     // Pre-translation address, used for VCD traces in the routers.
     uint64_t initiator_addr;
     // Collective operation (FLOONOC_COLL_*), and the node ID mask of a
-    // multicast and of its B (the RTL collective_mask: in the node ID
-    // packing, the X and Y bits which are wildcards), 0 for a unicast. For
-    // a CollectB flit, src_id is the node of the multicast set answering.
+    // multicast, a reduction and their B (the RTL collective_mask: in the
+    // node ID packing, the X and Y bits which are wildcards), 0 for a
+    // unicast. For a CollectB flit, src_id is the node of the multicast set
+    // answering; for a reduction flit, the member it comes from (one of them
+    // once merged); for the Multicast B of a reduction, the destination, and
+    // dest_id one of the members.
     int coll_op;
     int coll_mask;
     // Payload storage for read-response flits. Read burst requests are

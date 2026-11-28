@@ -112,6 +112,15 @@ class FloonocRouterV2Config(Config):
     queue_size: int = cfg_field(default=2, dump=True, desc=(
         "Input queue size: requests buffered per input before the sender is stalled"
     ))
+    loopback: bool = cfg_field(default=False, dump=True, desc=(
+        "A multicast flit may also leave through the port it came in on (the "
+        "RTL NoLoopback = 0), needed by the reductions, whose destination is "
+        "a member"
+    ))
+    reduction_latency: int = cfg_field(default=1, dump=True, desc=(
+        "Cycles the ALU of the sequential (integer) reductions adds to the "
+        "write data it reduces (the RTL floo_reduction_alu, its output cut)"
+    ))
     ports: list[FloonocRouterPortV2] = cfg_field(default_factory=list, init=False, desc=(
         "Router ports, in port index order"
     ))
@@ -132,10 +141,12 @@ class FloonocRouterV2Config(Config):
         self.routes.append(route)
 
     @staticmethod
-    def xy(x: int, y: int, dim_x: int, dim_y: int, queue_size: int=2) -> FloonocRouterV2Config:
+    def xy(x: int, y: int, dim_x: int, dim_y: int, queue_size: int=2,
+            loopback: bool=False) -> FloonocRouterV2Config:
         """Config of an XY-routed mesh router, with the five direction ports."""
         config = FloonocRouterV2Config(route_algo=ROUTE_XY, x=x, y=y, dim_x=dim_x,
-            dim_y=dim_y, router_min_x=0, router_max_x=dim_x - 1, queue_size=queue_size)
+            dim_y=dim_y, router_min_x=0, router_max_x=dim_x - 1, queue_size=queue_size,
+            loopback=loopback)
         for name in _DIR_NAMES:
             config.add_port(name)
         return config
@@ -177,6 +188,23 @@ class FloonocNetworkInterfaceV2Config(Config):
         "Wide multicast (the RTL EnWideMulticast): a wide write whose user "
         "bits {collective_mask, collective_op} have the Multicast op goes to "
         "every node whose address matches it outside the mask bits"
+    ))
+    narrow_user_width: int = cfg_field(default=0, dump=True, desc=(
+        "Bytes of AXI user bits on the narrow input (AWUSER), 0 for none"
+    ))
+    narrow_multicast: bool = cfg_field(default=False, dump=True, desc=(
+        "Narrow multicast (the RTL EnNarrowMulticast), as the wide one"
+    ))
+    narrow_reduction: bool = cfg_field(default=False, dump=True, desc=(
+        "Narrow reductions (the RTL EnLsbAnd and EnInt*): a narrow write whose "
+        "user bits have a reduction op is one member's contribution, the "
+        "members (the nodes whose ID matches the source's outside the mask "
+        "bits) all writing to the same address of one of them, which gets "
+        "the result, and each of them the write response"
+    ))
+    loopback: bool = cfg_field(default=False, dump=True, desc=(
+        "The routers have the loopback (FloonocRouterV2Config.loopback): a "
+        "multicast set may include its source"
     ))
     collective_x_offset: int = cfg_field(default=0, dump=True, desc=(
         "Address bit of the node X field the collective mask applies to (the "
@@ -228,25 +256,51 @@ class FloonocMemoryMapV2(Config):
 
 
 class FlooNocV2Collective:
-    """Wide multicast of a mesh (the RTL EnWideMulticast and CollectiveSam).
+    """Collective operations of a mesh (the RTL collective_cfg_t and
+    CollectiveSam).
 
-    A wide write with the Multicast op in its AXI user bits ({collective_mask,
-    collective_op}, user_width bytes) goes to every node whose address
-    matches it outside the mask bits. The mask applies to the node X and Y
+    A write with a collective op in its AXI user bits ({collective_mask,
+    collective_op}, user_width bytes) applies to the nodes whose address
+    matches it outside the mask bits (a multicast) or whose ID matches the
+    source's outside them (the members of a reduction, all writing to the
+    same address of one of them). The mask applies to the node X and Y
     fields of the addresses: x_len bits at x_offset, y_len bits at y_offset,
     the node at mesh position (x, y) owning the addresses with those values.
+
+    wide_multicast: multicast of the wide writes; narrow_multicast: of the
+    narrow ones; narrow_reduction: barrier (LsbAnd) and integer reductions of
+    the narrow writes, which need the loopback. loopback: the routers have it
+    (the RTL NoLoopback = 0), a multicast set may include its source.
     """
 
-    def __init__(self, user_width: int, x_offset: int, x_len: int, y_offset: int, y_len: int):
+    def __init__(self, user_width: int, x_offset: int, x_len: int, y_offset: int, y_len: int,
+            wide_multicast: bool=True, narrow_multicast: bool=False,
+            narrow_reduction: bool=False, loopback: bool=False):
+        if narrow_reduction and not loopback:
+            raise RuntimeError('FlooNoC reductions need the loopback')
         self.user_width = user_width
         self.x_offset = x_offset
         self.x_len = x_len
         self.y_offset = y_offset
         self.y_len = y_len
+        self.wide_multicast = wide_multicast
+        self.narrow_multicast = narrow_multicast
+        self.narrow_reduction = narrow_reduction
+        self.loopback = loopback
+
+    @property
+    def wide_user_width(self) -> int:
+        return self.user_width if self.wide_multicast else 0
+
+    @property
+    def narrow_user_width(self) -> int:
+        return self.user_width if self.narrow_multicast or self.narrow_reduction else 0
 
     def ni_fields(self) -> dict:
         """The fields of the NI config."""
-        return dict(wide_user_width=self.user_width, wide_multicast=True,
+        return dict(wide_user_width=self.wide_user_width, wide_multicast=self.wide_multicast,
+            narrow_user_width=self.narrow_user_width, narrow_multicast=self.narrow_multicast,
+            narrow_reduction=self.narrow_reduction, loopback=self.loopback,
             collective_x_offset=self.x_offset, collective_x_len=self.x_len,
             collective_y_offset=self.y_offset, collective_y_len=self.y_len)
 
@@ -291,9 +345,11 @@ class FloonocNetworkInterfaceV2(gvsoc.systree.Component):
         self.narrow_width = config.narrow_width
         self.wide_width = config.wide_width
         self.wide_user_width = config.wide_user_width
+        self.narrow_user_width = config.narrow_user_width
 
     def i_NARROW_INPUT(self) -> gvsoc.systree.SlaveItf:
-        return gvsoc.systree.SlaveItf(self, 'narrow_input', signature=IoV2Beat(self.narrow_width))
+        return gvsoc.systree.SlaveItf(self, 'narrow_input', signature=IoV2Beat(self.narrow_width,
+            user_width=self.narrow_user_width))
 
     def i_WIDE_INPUT(self) -> gvsoc.systree.SlaveItf:
         return gvsoc.systree.SlaveItf(self, 'wide_input', signature=IoV2Beat(self.wide_width,
@@ -360,7 +416,8 @@ class FlooNocV2MeshFabric:
         self.container = container
         # Wide multicast, None for none.
         self.collective = collective
-        self.wide_user_width = collective.user_width if collective is not None else 0
+        self.wide_user_width = collective.wide_user_width if collective is not None else 0
+        self.narrow_user_width = collective.narrow_user_width if collective is not None else 0
         self.narrow_width = narrow_width
         self.wide_width = wide_width
         self.dim_x = dim_x
@@ -393,7 +450,8 @@ class FlooNocV2MeshFabric:
 
     def _router_config(self, x: int, y: int) -> FloonocRouterV2Config:
         return FloonocRouterV2Config.xy(x, y, self.dim_x, self.dim_y,
-            queue_size=self.router_input_queue_size)
+            queue_size=self.router_input_queue_size,
+            loopback=self.collective is not None and self.collective.loopback)
 
     def _ni_config(self, x: int, y: int) -> FloonocNetworkInterfaceV2Config:
         return FloonocNetworkInterfaceV2Config(node_id=xy_node_id(x, y),
@@ -466,7 +524,8 @@ class FlooNocV2MeshFabric:
 
             # Chain the NI's external ports through the tile.
             tile_comp.itf_bind('narrow_input', ni.i_NARROW_INPUT(),
-                signature=IoV2Beat(self.narrow_width), composite_bind=True)
+                signature=IoV2Beat(self.narrow_width, user_width=self.narrow_user_width),
+                composite_bind=True)
             tile_comp.itf_bind('wide_input', ni.i_WIDE_INPUT(),
                 signature=IoV2Beat(self.wide_width, user_width=self.wide_user_width),
                 composite_bind=True)
@@ -491,7 +550,7 @@ class FlooNocV2MeshFabric:
         ni, tile = self._nis[(x, y)]
         if tile is not None:
             return gvsoc.systree.SlaveItf(tile, 'narrow_input',
-                signature=IoV2Beat(self.narrow_width))
+                signature=IoV2Beat(self.narrow_width, user_width=self.narrow_user_width))
         return ni.i_NARROW_INPUT()
 
     def i_WIDE_INPUT(self, x: int, y: int) -> gvsoc.systree.SlaveItf:
@@ -663,7 +722,8 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
         self.add_property('dim_x', dim_x)
         self.add_property('dim_y', dim_y)
         self.add_property('router_input_queue_size', router_input_queue_size)
-        self.wide_user_width = collective.user_width if collective is not None else 0
+        self.wide_user_width = collective.wide_user_width if collective is not None else 0
+        self.narrow_user_width = collective.narrow_user_width if collective is not None else 0
 
         # The fabric shares the 'mappings' property dict so both o_MAP-style
         # calls and direct property pokes keep feeding the NIs.
@@ -691,7 +751,7 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
         narrow_width = self.get_property('narrow_width')
         wide_width = self.get_property('wide_width')
         self.itf_bind(f'narrow_input_{x}_{y}', self._fabric.i_NARROW_INPUT(x, y),
-            signature=IoV2Beat(narrow_width), composite_bind=True)
+            signature=IoV2Beat(narrow_width, user_width=self.narrow_user_width), composite_bind=True)
         self.itf_bind(f'wide_input_{x}_{y}', self._fabric.i_WIDE_INPUT(x, y),
             signature=IoV2Beat(wide_width, user_width=self.wide_user_width), composite_bind=True)
         self._fabric.o_NARROW_BIND(gvsoc.systree.SlaveItf(self, f'ni_narrow_{x}_{y}',
@@ -729,7 +789,7 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
 
     def i_NARROW_INPUT(self, x: int, y: int) -> gvsoc.systree.SlaveItf:
         return gvsoc.systree.SlaveItf(self, f'narrow_input_{x}_{y}',
-            signature=IoV2Beat(self.get_property('narrow_width')))
+            signature=IoV2Beat(self.get_property('narrow_width'), user_width=self.narrow_user_width))
 
     def i_WIDE_INPUT(self, x: int, y: int) -> gvsoc.systree.SlaveItf:
         return gvsoc.systree.SlaveItf(self, f'wide_input_{x}_{y}',

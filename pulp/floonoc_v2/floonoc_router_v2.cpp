@@ -78,14 +78,20 @@ RouterV2::RouterV2(vp::ComponentConf &config)
     this->scratch_collect.resize(this->nb_ports);
     this->scratch_valid_in.resize(this->nb_ports);
     this->scratch_reduced.resize(this->nb_ports);
+    this->scratch_sequential.resize(this->nb_ports);
     this->past_handshakes.resize(this->nb_ports);
 
+    // The reduction unit is one more input of the arbiters (the RTL
+    // LocalNumInputs), only with XY routing (collectives).
+    this->red_input = this->nb_ports;
+    this->arb_inputs = this->nb_ports + (this->xy_routing ? 1 : 0);
+
     // The arbiters keep their request vectors as 32-bit masks
-    if (this->nb_ports > 32)
+    if (this->arb_inputs > 32)
     {
-        this->trace.fatal("At most 32 ports, got %d\n", this->nb_ports);
+        this->trace.fatal("At most 31 ports, got %d\n", this->nb_ports);
     }
-    while ((1 << this->arb_levels) < this->nb_ports)
+    while ((1 << this->arb_levels) < this->arb_inputs)
     {
         this->arb_levels++;
     }
@@ -175,11 +181,13 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
     // Outputs of the head flit of each input, none if empty.
     std::vector<uint32_t> &head_outputs = _this->scratch_head_outputs;
     std::vector<bool> &collect = _this->scratch_collect;
+    std::vector<bool> &sequential = _this->scratch_sequential;
     for (int in = 0; in < nb_ports; in++)
     {
         vp::Queue *queue = _this->input_queues[in];
         head_outputs[in] = 0;
         collect[in] = false;
+        sequential[in] = false;
         if (queue->empty())
         {
             continue;
@@ -187,8 +195,13 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         FloonocReqV2 *req = (FloonocReqV2 *)queue->head();
         if (_this->xy_routing && req->coll_op == FLOONOC_COLL_MULTICAST)
         {
-            // Never back where it came from (the RTL NoLoopback)
-            head_outputs[in] = _this->mcast_outputs(req) & ~(1u << in);
+            // Back where it came from only with the loopback (the RTL
+            // NoLoopback)
+            head_outputs[in] = _this->mcast_outputs(req);
+            if (!_this->cfg.loopback)
+            {
+                head_outputs[in] &= ~(1u << in);
+            }
             if (head_outputs[in] == 0)
             {
                 _this->trace.fatal("Multicast flit with no output (src: 0x%x, dest: 0x%x, "
@@ -198,13 +211,116 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         else
         {
             head_outputs[in] = 1u << _this->get_output_port(req->dest_id);
-            collect[in] = _this->xy_routing && req->coll_op == FLOONOC_COLL_COLLECT_B;
+            if (_this->xy_routing && floonoc_coll_is_parallel(req->coll_op))
+            {
+                collect[in] = true;
+            }
+            else if (_this->xy_routing && floonoc_coll_is_sequential(req->coll_op))
+            {
+                // A single member here: no reduction, it goes on as a unicast
+                // flit.
+                uint32_t expected = _this->reduction_inputs(req);
+                int members = __builtin_popcount(expected);
+                if (!((expected >> in) & 1))
+                {
+                    _this->trace.fatal("Reduction flit on an unexpected input (input: %d, "
+                        "src: 0x%x, dest: 0x%x, mask: 0x%x)\n", in, req->src_id, req->dest_id,
+                        req->coll_mask);
+                }
+                if (members > 2)
+                {
+                    _this->trace.fatal("Integer reduction with %d inputs at this router, at most "
+                        "2 are supported (src: 0x%x, dest: 0x%x, mask: 0x%x)\n", members,
+                        req->src_id, req->dest_id, req->coll_mask);
+                }
+                sequential[in] = members == 2;
+            }
         }
     }
 
-    // Multicast Bs, ahead of the arbiters (floo_output_arbiter): at each
-    // output, the CollectB flits of the lowest input whose expected inputs
-    // all have one of the same multicast at their head leave as one.
+    // The reduction unit (floo_reduction_unit): it takes, once per cycle,
+    // the pair of sequential reduction flits of the lowest input whose other
+    // expected input has one of the same reduction at its head. Its results
+    // leave in order (its metadata FIFO, RdPipelineDepth + 2 deep): a pair of
+    // Ws goes to the ALU if the FIFO has room, a pair of AWs, which goes
+    // through without a cycle, only when the FIFO is empty, i.e. once the
+    // result before it has left, in an earlier cycle, and only when it wins
+    // its output (its handshake is the output's): it stays at the head of
+    // its inputs until then, the Ws behind it.
+    _this->red_aw_in = -1;
+    if (_this->red_fifo.size() < RED_DEPTH)
+    {
+        for (int in = 0; in < nb_ports; in++)
+        {
+            if (!sequential[in])
+            {
+                continue;
+            }
+            FloonocReqV2 *req = (FloonocReqV2 *)_this->input_queues[in]->head();
+            if (req->coll_op == FLOONOC_COLL_SEQ_AW && !_this->red_fifo.empty())
+            {
+                continue;
+            }
+            uint32_t other_mask = _this->reduction_inputs(req) & ~(1u << in);
+            int other = __builtin_ctz(other_mask);
+            FloonocReqV2 *peer = sequential[other] ?
+                (FloonocReqV2 *)_this->input_queues[other]->head() : NULL;
+            if (peer == NULL || peer->coll_op != req->coll_op || peer->dest_id != req->dest_id ||
+                peer->coll_mask != req->coll_mask)
+            {
+                continue;
+            }
+            if (req->coll_op == FLOONOC_COLL_SEQ_AW)
+            {
+                _this->red_aw_in = in;
+                _this->red_aw_other = other;
+                break;
+            }
+            FloonocReqV2 *first = _this->pop_input(in);
+            FloonocReqV2 *second = _this->pop_input(other);
+            sequential[in] = sequential[other] = false;
+            head_outputs[in] = head_outputs[other] = 0;
+            int64_t latency = 0;
+            if (floonoc_coll_is_int(first->coll_op))
+            {
+                floonoc_coll_int_reduce(first->coll_op, first->get_data(), second->get_data(),
+                    first->get_size());
+                latency = _this->cfg.reduction_latency;
+            }
+            if (second->get_resp_status() == vp::IO_RESP_INVALID)
+            {
+                first->set_resp_status(vp::IO_RESP_INVALID);
+            }
+            FloonocReqV2Allocator::get()->free(second);
+            _this->trace.msg(vp::Trace::LEVEL_DEBUG, "Reduced flits (inputs: %d, %d, op: %d)\n",
+                in, other, first->coll_op);
+            _this->red_fifo.push_back({first, cycle + latency});
+            break;
+        }
+    }
+    // The flits waiting for the reduction unit don't go to the arbiters.
+    for (int in = 0; in < nb_ports; in++)
+    {
+        if (sequential[in])
+        {
+            head_outputs[in] = 0;
+        }
+    }
+    uint32_t red_output = 0;
+    if (_this->red_aw_in != -1)
+    {
+        red_output = 1u << _this->get_output_port(
+            ((FloonocReqV2 *)_this->input_queues[_this->red_aw_in]->head())->dest_id);
+    }
+    else if (!_this->red_fifo.empty() && _this->red_fifo.front().ready_cycle <= cycle)
+    {
+        red_output = 1u << _this->get_output_port(_this->red_fifo.front().flit->dest_id);
+    }
+
+    // Parallel reductions and multicast Bs, ahead of the arbiters
+    // (floo_output_arbiter): at each output, the flits of the lowest input
+    // whose expected inputs all have one of the same collective at their
+    // head leave as one.
     std::vector<bool> &reduced = _this->scratch_reduced;
     std::fill(reduced.begin(), reduced.end(), false);
     for (int in = 0; in < nb_ports; in++)
@@ -219,11 +335,12 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
             continue;
         }
         FloonocReqV2 *req = (FloonocReqV2 *)_this->input_queues[in]->head();
-        uint32_t expected = _this->collect_b_inputs(req);
+        uint32_t expected = _this->reduction_inputs(req);
         if (!((expected >> in) & 1))
         {
-            _this->trace.fatal("Multicast B on an unexpected input (input: %d, src: 0x%x, "
-                "dest: 0x%x, mask: 0x%x)\n", in, req->src_id, req->dest_id, req->coll_mask);
+            _this->trace.fatal("Collective flit on an unexpected input (input: %d, src: 0x%x, "
+                "dest: 0x%x, mask: 0x%x, op: %d)\n", in, req->src_id, req->dest_id,
+                req->coll_mask, req->coll_op);
         }
         bool ready = true;
         for (int e = 0; e < nb_ports && ready; e++)
@@ -233,14 +350,16 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
                 FloonocReqV2 *other = collect[e] ? (FloonocReqV2 *)_this->input_queues[e]->head()
                     : NULL;
                 ready = other != NULL && head_outputs[e] == head_outputs[in] &&
-                    other->dest_id == req->dest_id && other->coll_mask == req->coll_mask;
+                    other->dest_id == req->dest_id && other->coll_mask == req->coll_mask &&
+                    other->coll_op == req->coll_op;
             }
         }
         if (!ready)
         {
             continue;
         }
-        // The flit of the lowest input goes on, with the error of any
+        // The flit of the lowest input goes on, with the error of any, and
+        // for a barrier the AND of bit 0 of their data.
         FloonocReqV2 *merged = NULL;
         for (int e = 0; e < nb_ports; e++)
         {
@@ -259,12 +378,16 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
                     {
                         merged->set_resp_status(vp::IO_RESP_INVALID);
                     }
+                    if (merged->coll_op == FLOONOC_COLL_LSB_AND && merged->get_size() > 0)
+                    {
+                        merged->get_data()[0] &= flit->get_data()[0] | 0xfe;
+                    }
                     FloonocReqV2Allocator::get()->free(flit);
                 }
             }
         }
-        _this->trace.msg(vp::Trace::LEVEL_DEBUG, "Merged multicast B (inputs: 0x%x, port: %d)\n",
-            expected, out);
+        _this->trace.msg(vp::Trace::LEVEL_DEBUG, "Merged collective flits (inputs: 0x%x, port: %d, "
+            "op: %d)\n", expected, out, merged->coll_op);
         _this->output_queues[out]->push_back(merged, 0);
         reduced[out] = true;
     }
@@ -276,6 +399,10 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
     // Multicast flit each of its outputs which did not take it yet.
     std::vector<uint32_t> &valid_in = _this->scratch_valid_in;
     std::fill(valid_in.begin(), valid_in.end(), 0);
+    if (red_output)
+    {
+        valid_in[__builtin_ctz(red_output)] |= 1u << _this->red_input;
+    }
     for (int in = 0; in < nb_ports; in++)
     {
         if (collect[in])
@@ -313,12 +440,12 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
 
         if (valid_o && ready_i)
         {
-            FloonocReqV2 *req = (FloonocReqV2 *)_this->input_queues[sel]->head();
+            FloonocReqV2 *req = _this->arb_head(sel);
             last_out = req->is_last;
-            uint32_t outputs = head_outputs[sel];
+            uint32_t outputs = sel == _this->red_input ? red_output : head_outputs[sel];
             if (outputs == (1u << out))
             {
-                _this->output_queues[out]->push_back(_this->pop_input(sel), 0);
+                _this->output_queues[out]->push_back(_this->arb_pop(sel), 0);
             }
             else
             {
@@ -339,8 +466,7 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         }
         else if (valid_o)
         {
-            FloonocReqV2 *req = (FloonocReqV2 *)_this->input_queues[sel]->head();
-            last_out = req->is_last;
+            last_out = _this->arb_head(sel)->is_last;
         }
 
         bool gnt_i = ready_i && last_out;
@@ -362,6 +488,10 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         {
             pending = true;
         }
+    }
+    if (!_this->red_fifo.empty())
+    {
+        pending = true;
     }
     if (pending)
     {
@@ -391,7 +521,7 @@ int RouterV2::arb_select(uint32_t req, int rr)
 int RouterV2::arb_next(uint32_t req, int rr)
 {
     // FairArb: the first request above rr, else the first one up to it
-    for (int i = rr + 1; i < this->nb_ports; i++)
+    for (int i = rr + 1; i < this->arb_inputs; i++)
     {
         if ((req >> i) & 1) return i;
     }
@@ -400,6 +530,40 @@ int RouterV2::arb_next(uint32_t req, int rr)
         if ((req >> i) & 1) return i;
     }
     return rr;
+}
+
+FloonocReqV2 *RouterV2::arb_head(int in)
+{
+    if (in == this->red_input)
+    {
+        if (this->red_aw_in != -1)
+        {
+            return (FloonocReqV2 *)this->input_queues[this->red_aw_in]->head();
+        }
+        return this->red_fifo.front().flit;
+    }
+    return (FloonocReqV2 *)this->input_queues[in]->head();
+}
+
+FloonocReqV2 *RouterV2::arb_pop(int in)
+{
+    if (in == this->red_input)
+    {
+        if (this->red_aw_in != -1)
+        {
+            // The pair of AWs of the reduction unit wins its output: one of
+            // them goes on.
+            FloonocReqV2 *first = this->pop_input(this->red_aw_in);
+            FloonocReqV2 *second = this->pop_input(this->red_aw_other);
+            this->red_aw_in = -1;
+            FloonocReqV2Allocator::get()->free(second);
+            return first;
+        }
+        FloonocReqV2 *flit = this->red_fifo.front().flit;
+        this->red_fifo.pop_front();
+        return flit;
+    }
+    return this->pop_input(in);
 }
 
 FloonocReqV2 *RouterV2::pop_input(int in)
@@ -445,12 +609,13 @@ uint32_t RouterV2::mcast_outputs(FloonocReqV2 *req)
     return outputs;
 }
 
-uint32_t RouterV2::collect_b_inputs(FloonocReqV2 *req)
+uint32_t RouterV2::reduction_inputs(FloonocReqV2 *req)
 {
-    // floo_route_xymask, reduction mode: the Bs of the nodes of the set
-    // (src_id is one of them) come back to the source (dest_id) on XY
-    // routes, along the rows of the set first, then down the column of the
-    // source. The inputs are named after the neighbour they come from.
+    // floo_route_xymask, reduction mode: the flits of the members (src_id is
+    // one of them; for a multicast B, the nodes of the set) come to the
+    // destination (dest_id) on XY routes, along the rows of the set first,
+    // then down the column of the destination. The inputs are named after
+    // the neighbour they come from.
     int x = this->cfg.x, y = this->cfg.y;
     int dst_x = floonoc_xy_node_x(req->dest_id), dst_y = floonoc_xy_node_y(req->dest_id);
     int src_x = floonoc_xy_node_x(req->src_id), src_y = floonoc_xy_node_y(req->src_id);
@@ -587,6 +752,11 @@ void RouterV2::reset(bool active)
             this->arbiters[i] = OutputArbiter();
             this->past_handshakes[i] = 0;
         }
+        for (ReducedFlit &red : this->red_fifo)
+        {
+            FloonocReqV2Allocator::get()->free(red.flit);
+        }
+        this->red_fifo.clear();
     }
 }
 

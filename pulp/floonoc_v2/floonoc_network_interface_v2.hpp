@@ -20,6 +20,7 @@
 #include <vp/vp.hpp>
 #include <list>
 #include <map>
+#include <deque>
 #include "floonoc_v2.hpp"
 #include "floonoc_link_v2.hpp"
 #include <pulp/floonoc_v2/floonoc_v2/floonoc_network_interface_v2_config.hpp>
@@ -178,7 +179,8 @@ private:
     // write burst from the AXI user bits of its first beat (as the RTL
     // chimney: the address mask bits of the node X and Y fields of the
     // address, cfg.collective_*), unicast for anything but a multicast.
-    void decode_collective(vp::IoReq *req, int &coll_op, int &coll_mask);
+    // The same for the narrow writes, with the reductions.
+    void decode_collective(vp::IoReq *req, bool wide, int &coll_op, int &coll_mask);
     // The address a node of a multicast set writes to: the address of the
     // write with the masked bits of the X and Y fields replaced by its own,
     // as the RTL meta buffer does, then translated by the memory map.
@@ -241,6 +243,18 @@ private:
         int coll_mask = 0;
     };
     std::map<int64_t, WrTrack> wr_bursts[2];
+
+    // Initiator side, the write beats of the reductions waiting for their B,
+    // per input port, in order: the B comes back from the destination with
+    // the fields of one of the members' flits, the beat is found from its
+    // address.
+    struct RedPending
+    {
+        uint64_t addr;
+        int64_t burst_id;
+        void *initiator;
+    };
+    std::deque<RedPending> red_pending[2];
 
     // Mesh links, indexed by NW_*: outputs inject into the routers, inputs
     // receive what the routers deliver.

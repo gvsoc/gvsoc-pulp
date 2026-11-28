@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <vector>
+#include <deque>
 #include <vp/vp.hpp>
 #include <vp/signal.hpp>
 #include "floonoc_v2.hpp"
@@ -62,6 +63,20 @@
  *   leave together as one, with the error of any of them, ahead of the
  *   unicast flits of the output (floo_reduction_arbiter, prioritised by
  *   floo_output_arbiter). Neither adds a cycle.
+ *
+ * Narrow reductions, as the RTL floo_router with the parallel and
+ * sequential reductions (loopback on: the destination is a member):
+ * - The parallel ones (the SelectAW and LsbAnd flits of a barrier) merge as
+ *   the CollectB flits, the AWs keeping the first, the Ws ANDing bit 0 of
+ *   their data.
+ * - The sequential ones (the SeqAW and Int* flits of an integer reduction)
+ *   with two expected inputs go to the reduction unit
+ *   (floo_reduction_unit), which takes one pair per cycle once both are at
+ *   the head of their inputs, keeps the first AW, reduces the data of the
+ *   Ws (floo_reduction_alu, reduction_latency cycles), and feeds the result
+ *   to the wormhole arbiters as one more input. With a single expected
+ *   input, the flit goes on as a unicast one; more than two are not
+ *   supported (the RTL computes a wrong result).
  */
 class RouterV2 : public vp::Component
 {
@@ -94,7 +109,9 @@ private:
     // Multicast: the outputs (bit mask) a Multicast flit leaves through, and
     // the inputs (bit mask) the CollectB flits of a multicast B come in on.
     uint32_t mcast_outputs(FloonocReqV2 *req);
-    uint32_t collect_b_inputs(FloonocReqV2 *req);
+    // The inputs (bit mask) the flits of a reduction, or of a multicast B,
+    // come in on.
+    uint32_t reduction_inputs(FloonocReqV2 *req);
     // Take the head flit of an input.
     FloonocReqV2 *pop_input(int in);
     // XY routing: next position on the way to dest_id and the port facing it.
@@ -147,6 +164,28 @@ private:
     std::vector<bool> scratch_reduced;
     // Per input: the outputs which took a copy of its head Multicast flit.
     std::vector<uint32_t> past_handshakes;
+    // Per input: its head flit waits for the reduction unit.
+    std::vector<bool> scratch_sequential;
+    // The reduction unit: the merged flits, with the cycle they are ready
+    // in, the input of the arbiters after the router inputs (red_input).
+    struct ReducedFlit
+    {
+        FloonocReqV2 *flit;
+        int64_t ready_cycle;
+    };
+    std::deque<ReducedFlit> red_fifo;
+    static constexpr size_t RED_DEPTH = 2;
+    int red_input;
+    // The inputs of the pair of AWs the reduction unit offers to their
+    // output in the cycle, -1 if none.
+    int red_aw_in = -1;
+    int red_aw_other = -1;
+    // Inputs of the arbiters: the router inputs, and the reduction unit
+    // with XY routing.
+    int arb_inputs;
+    // The head flit of an arbiter input, and taking it.
+    FloonocReqV2 *arb_head(int in);
+    FloonocReqV2 *arb_pop(int in);
     std::vector<std::unique_ptr<FloonocLinkSlave>> input_ports;
     std::vector<std::unique_ptr<FloonocLinkMaster>> output_ports;
     vp::ClockEvent fsm_event;

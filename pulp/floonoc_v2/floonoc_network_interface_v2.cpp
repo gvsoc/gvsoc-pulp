@@ -18,6 +18,7 @@
 #include <string>
 #include <climits>
 #include <cstring>
+#include <algorithm>
 #include <vp/vp.hpp>
 #include <vp/itf/io_v2.hpp>
 #include "floonoc_v2.hpp"
@@ -141,10 +142,11 @@ void NetworkQueueV2::handle_req(vp::IoReq *req, bool wide, int input, int coll_o
     if (req->get_is_write())
     {
         this->enqueue_router_req(req, false, wide, true, input, coll_op, coll_mask);
-        if (coll_op == FLOONOC_COLL_MULTICAST)
+        if (coll_op != FLOONOC_COLL_UNICAST)
         {
             // Its W flits carry copies of the data, one per node of the
-            // set: the beat is consumed here.
+            // multicast set, or reduced with the other members': the beat is
+            // consumed here.
             req->free();
         }
     }
@@ -258,9 +260,17 @@ void NetworkQueueV2::enqueue_router_req(vp::IoReq *req, bool is_address, bool wi
         // data by value, a copy going to each node of the set, the beat
         // being consumed at the source: they are accounted as encapsulated
         // beats on the B return path.
+        // A reduction: its AW is SelectAW (barrier) or SeqAW (integer),
+        // merged with the other members' on the way, its W flits keeping the
+        // op, their data by value.
         router_req->coll_op = coll_op;
-        router_req->coll_mask = coll_op == FLOONOC_COLL_MULTICAST ? coll_mask : 0;
-        if (coll_op == FLOONOC_COLL_MULTICAST && !is_address)
+        router_req->coll_mask = coll_op != FLOONOC_COLL_UNICAST ? coll_mask : 0;
+        if (is_address && floonoc_coll_is_reduction(coll_op))
+        {
+            router_req->coll_op = coll_op == FLOONOC_COLL_LSB_AND ? FLOONOC_COLL_SELECT_AW :
+                FLOONOC_COLL_SEQ_AW;
+        }
+        if (coll_op != FLOONOC_COLL_UNICAST && !is_address)
         {
             router_req->set_payload(burst_data, size);
             router_req->owns_beat = true;
@@ -273,6 +283,13 @@ void NetworkQueueV2::enqueue_router_req(vp::IoReq *req, bool is_address, bool wi
         if (router_req->silent_b)
         {
             this->ni.wr_bursts[wide][req->burst_id].acked_bytes += size;
+        }
+        // The B of a reduction comes back as the destination's, from the
+        // flit of another member maybe: the beat's own ack fields are kept
+        // here, found back from its address.
+        if (!is_address && !router_req->silent_b && floonoc_coll_is_reduction(coll_op))
+        {
+            this->ni.red_pending[wide].push_back({burst_base, req->burst_id, req->initiator});
         }
 
         // Wormhole packet framing by DESTINATION run: a packet may only span
@@ -706,6 +723,8 @@ void NetworkInterfaceV2::reset(bool active)
         }
         this->wr_bursts[0].clear();
         this->wr_bursts[1].clear();
+        this->red_pending[0].clear();
+        this->red_pending[1].clear();
         for (int wide = 0; wide < 2; wide++)
         {
             this->target_txns[wide][0] = 0;
@@ -716,13 +735,16 @@ void NetworkInterfaceV2::reset(bool active)
     }
 }
 
-void NetworkInterfaceV2::decode_collective(vp::IoReq *req, int &coll_op, int &coll_mask)
+void NetworkInterfaceV2::decode_collective(vp::IoReq *req, bool wide, int &coll_op,
+    int &coll_mask)
 {
     coll_op = FLOONOC_COLL_UNICAST;
     coll_mask = 0;
     uint8_t *user = req->get_user();
-    int user_width = this->cfg.wide_user_width;
-    if (!this->cfg.wide_multicast || user == NULL)
+    int user_width = wide ? this->cfg.wide_user_width : this->cfg.narrow_user_width;
+    bool multicast = wide ? this->cfg.wide_multicast : this->cfg.narrow_multicast;
+    bool reduction = !wide && this->cfg.narrow_reduction;
+    if ((!multicast && !reduction) || user == NULL)
     {
         return;
     }
@@ -733,27 +755,36 @@ void NetworkInterfaceV2::decode_collective(vp::IoReq *req, int &coll_op, int &co
         bits |= (uint64_t)user[i] << (8 * i);
     }
     int op = bits & ((1 << FLOONOC_COLL_OP_BITS) - 1);
-    if (op != FLOONOC_COLL_MULTICAST)
+    if (!(multicast && op == FLOONOC_COLL_MULTICAST) &&
+        !(reduction && floonoc_coll_is_reduction(op)))
     {
         return;
     }
     uint64_t mask = bits >> FLOONOC_COLL_OP_BITS;
     int mask_x = (mask >> this->cfg.collective_x_offset) & ((1 << this->cfg.collective_x_len) - 1);
     int mask_y = (mask >> this->cfg.collective_y_offset) & ((1 << this->cfg.collective_y_len) - 1);
-    coll_op = FLOONOC_COLL_MULTICAST;
+    coll_op = op;
     coll_mask = floonoc_xy_node_id(mask_x, mask_y);
 
-    // Without loopback (the RTL NoLoopback default), the source gets no
-    // copy, and the merge of the Bs waits for its own forever, on the RTL
-    // too.
     const FloonocMappingV2 *entry = this->get_entry(req->get_addr(), req->get_size());
     int self = this->cfg.node_id;
-    if (entry != NULL &&
+    bool self_in_set = entry != NULL &&
         ((floonoc_xy_node_x(self) ^ floonoc_xy_node_x(entry->node_id)) & ~mask_x) == 0 &&
-        ((floonoc_xy_node_y(self) ^ floonoc_xy_node_y(entry->node_id)) & ~mask_y) == 0)
+        ((floonoc_xy_node_y(self) ^ floonoc_xy_node_y(entry->node_id)) & ~mask_y) == 0;
+    if (op == FLOONOC_COLL_MULTICAST && self_in_set && !this->cfg.loopback)
     {
+        // Without loopback (the RTL NoLoopback default), the source gets no
+        // copy, and the merge of the Bs waits for its own forever, on the RTL
+        // too.
         this->trace.fatal("Multicast to 0x%lx (mask: 0x%lx) includes its source node, which "
-            "is not supported\n", req->get_addr(), mask);
+            "needs the loopback\n", req->get_addr(), mask);
+    }
+    if (op != FLOONOC_COLL_MULTICAST && !self_in_set)
+    {
+        // The destination of a reduction is one of its members, the RTL
+        // waits for its contribution.
+        this->trace.fatal("Reduction to 0x%lx (mask: 0x%lx) whose destination is not a member, "
+            "which is not supported\n", req->get_addr(), mask);
     }
 }
 
@@ -910,9 +941,9 @@ vp::IoReqStatus NetworkInterfaceV2::handle_req(vp::IoReq *req, bool wide)
         // the whole burst once its last B flit is back. Atomics keep the
         // classic round-trip (keyed on opcode == WRITE, not get_is_write()).
         int coll_op = FLOONOC_COLL_UNICAST, coll_mask = 0;
-        if (wide && req->get_opcode() == vp::WRITE && req->is_first)
+        if (req->get_opcode() == vp::WRITE && req->is_first)
         {
-            this->decode_collective(req, coll_op, coll_mask);
+            this->decode_collective(req, wide, coll_op, coll_mask);
         }
         if (req->get_opcode() == vp::WRITE)
         {
@@ -998,13 +1029,15 @@ vp::IoReq *NetworkInterfaceV2::make_target_req(FloonocReqV2 *req)
 
     if (req->get_opcode() == vp::WRITE)
     {
-        if (req->coll_op == FLOONOC_COLL_MULTICAST)
+        if (req->coll_op != FLOONOC_COLL_UNICAST)
         {
-            // A copy of a multicast write beat (the source consumed the
-            // beat): its own pool beat, at the address of this node.
+            // A copy of a multicast write beat, or the result of a reduction
+            // (the source consumed the beat): its own pool beat, at the
+            // address of this node.
             vp::IoReq *beat = this->rsp_allocator[1]->alloc();
             beat->prepare();
-            beat->set_addr(this->mcast_target_addr(req));
+            beat->set_addr(req->coll_op == FLOONOC_COLL_MULTICAST ? this->mcast_target_addr(req) :
+                req->get_addr());
             beat->set_size(req->get_size());
             beat->set_opcode(vp::WRITE);
             memcpy(beat->get_data(), req->get_data(), req->get_size());
@@ -1149,6 +1182,20 @@ bool NetworkInterfaceV2::link_req(vp::Block *__this, FloonocReqV2 *req, int nw)
                 req, (long)req->burst_id);
 
             bool error = req->get_resp_status() == vp::IO_RESP_INVALID;
+
+            if (req->coll_op == FLOONOC_COLL_MULTICAST)
+            {
+                // A copy of the B of a reduction this node is a member of:
+                // its own write is the first one to its address.
+                auto &pending = _this->red_pending[wide];
+                auto it = std::find_if(pending.begin(), pending.end(),
+                    [req](const RedPending &p) { return p.addr == req->initiator_addr; });
+                _this->traces.assert(it != pending.end(),
+                    "reduction write response to 0x%lx without a write", req->initiator_addr);
+                req->burst_id = it->burst_id;
+                req->initiator = it->initiator;
+                pending.erase(it);
+            }
 
             // Resolve the ack accounting fields. owns_beat: the beat was
             // consumed and freed at the destination — everything came back
@@ -1555,6 +1602,13 @@ void NetworkInterfaceV2::handle_response(FloonocReqV2 *req)
                 // The B of a node of a multicast set, merged with the others
                 // by the routers on the way back.
                 req->coll_op = FLOONOC_COLL_COLLECT_B;
+                req->src_id = this->cfg.node_id;
+            }
+            else if (floonoc_coll_is_reduction(req->coll_op))
+            {
+                // The B of a reduction goes to every member, as a multicast
+                // from here to the set of the member it came from (dest_id).
+                req->coll_op = FLOONOC_COLL_MULTICAST;
                 req->src_id = this->cfg.node_id;
             }
             this->rsp_queue.handle_rsp(req, true, req->wide ? NetworkQueueV2::IN_RSP_WIDE_B :
