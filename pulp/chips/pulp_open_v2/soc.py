@@ -129,8 +129,9 @@ class PulpOpenV2Soc(Component):
         #
         loader = ElfLoader(self, 'loader')
 
+        # The FPU on the integer registers (PULP_ZFINX: a single register file)
         fc = (Ri5kyNn if config.fc_pulpnn else Ri5ky)(self, 'fc', config=Ri5kyConfig(
-            isa=config.fc_isa, hart_id=config.fc_hart_id, fetch_enable=False))
+            isa=config.fc_isa, hart_id=config.fc_hart_id, fetch_enable=False, zfinx=True))
         fc_itc = Itc_v1_V2(self, 'fc_itc')
 
         apb_soc_ctrl = ApbSocCtrl(self, 'apb_soc_ctrl')

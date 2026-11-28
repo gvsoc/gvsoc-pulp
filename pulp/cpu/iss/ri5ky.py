@@ -16,6 +16,7 @@ from cpu.iss.isa_gen.isa_riscv_gen import RiscvIsa
 from cpu.iss.isa_gen.isa_pulpv2 import PulpV2
 from cpu.iss.isa_gen.isa_pulpnn import PulpNn
 from cpu.iss.isa_gen.isa_smallfloats import Xf16, Xf16alt, Xfvec
+from config_tree import cfg_field
 from cpu.iss_v2.riscv_config import RiscvConfig
 
 isa_instances: dict[tuple[str, str], Isa] = {}
@@ -66,7 +67,20 @@ class Ri5kyEvent(IssModule):
         iss.add_sources(['cpu/iss_v2/src/cores/ri5ky/events.cpp'])
 
 class Ri5kyConfig(RiscvConfig):
-    pass
+    zfinx: bool = cfg_field(default=False, dump=True, desc=(
+        "True if the FP instructions use the integer register file (PULP_ZFINX of the core: "
+        "a single register file, as on pulp-open)"
+    ))
+    nb_fpu: int = cfg_field(default=0, dump=True, desc=(
+        "FPUs the cores of the parent component share, core hart_id on FPU hart_id % nb_fpu "
+        "(the cluster APU interconnect of pulp-platform/pulp, NB_FPNEW): two cores issuing an "
+        "FP instruction on the same FPU in the same cycle are serialised. 0: a private FPU"
+    ))
+    fp32_latency: int = cfg_field(default=0, dump=True, desc=(
+        "Pipeline registers of the FP32 FMA (C_LAT_FP32 of the core): an instruction using "
+        "the result of an FP32 add / mul / FMA waits that many cycles more, independent ones "
+        "still issue one per cycle. 0: the combinational FMA of pulp-platform/pulp"
+    ))
 
 class Ri5kyCsr(IssModule):
     @override
@@ -141,6 +155,7 @@ class Ri5ky(RiscvCommon):
             'hwloop': Hwloop(),
         }
         super().__init__(parent, name, config=config, isa=isa_instance, modules=modules,
+                         zfinx=config.zfinx,
                          stack_checker=True)
 
 

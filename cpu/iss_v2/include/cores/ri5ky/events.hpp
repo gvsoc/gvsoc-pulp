@@ -15,6 +15,14 @@ public:
     Ri5kyEvents(Iss &iss) : Events(iss) {}
 
     void reset(bool active);
+    void start();
+
+    // Resources of the instructions executed by the FPU (resource_id of
+    // their decoder items, set by Ri5ky::start), on the same FPU: any of
+    // them, and the FP32 add / mul / FMA, whose result comes fp32_latency
+    // cycles later
+    static constexpr int RESOURCE_FPU = 0;
+    static constexpr int RESOURCE_FPU_FP32 = 1;
 
     inline void event_cycle_enable();
     inline void event_cycle_disable();
@@ -31,6 +39,7 @@ public:
     inline void event_jalr_account(int rs1);
     inline void event_retire_account(iss_insn_t *insn);
     inline void event_insn_latency_account(iss_insn_t *insn, int latency);
+    inline void event_resource_stall(int id, int64_t cycles);
     inline void event_div_account(iss_reg_t dividend, iss_reg_t divisor,
                                   bool is_signed, bool is_rem);
     inline void event_scoreboard_stall(uint8_t reason);

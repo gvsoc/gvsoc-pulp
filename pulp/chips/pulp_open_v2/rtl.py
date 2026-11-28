@@ -49,9 +49,12 @@ def rtl_home():
     return home
 
 
-def svsim_design():
-    """The design compiled for gvsoc_svsim by test.build.pulp-rtl."""
-    return os.path.join(rtl_home(), 'work', 'svsim', 'pulp.hsim')
+def svsim_design(nb_fpu=4, fp32_latency=0):
+    """The design compiled for gvsoc_svsim by test.build.pulp-rtl with these
+    FPUs (attributes cluster/nb_fpu and cluster/fp32_latency): the one of
+    pulp-open (pulp.chips.pulp_open.rtl), the RTL is the same."""
+    from pulp.chips.pulp_open import rtl as rtl_v1
+    return rtl_v1.svsim_design(nb_fpu, fp32_latency)
 
 
 def svsim_plugin():
@@ -144,18 +147,20 @@ def make_board():
             if self.get_parameter('exit_signal') is None:
                 self.set_parameter('exit_signal', 'tb_pulp.exit_status')
             super().configure()
-            if self._elf is not None and os.path.exists(self._elf):
-                self.verilator.set_plusargs(
-                    self.verilator.get_plusargs() +
-                    plusargs(self._elf, self.work_dir))
 
         def elf(self):
             return self._elf
 
         def prepare_inputs(self):
-            """Write the stimuli of the binary, after the build and before the run."""
+            """Write the stimuli of the binary and give the testbench its
+            plusargs (stimuli file, entry point), after the build and before
+            the run: at configure time the binary may not be built yet (build
+            and run in one command), the entry point is read from it."""
             if self._elf is not None and os.path.exists(self._elf):
                 write_stimuli(self._elf, os.path.join(self.work_dir, STIMULI))
+                self.verilator.set_plusargs(
+                    self.verilator.get_plusargs() +
+                    plusargs(self._elf, self.work_dir))
             prepare_run_dir(self.work_dir)
 
     return PulpOpenV2RtlBoard

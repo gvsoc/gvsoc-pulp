@@ -58,6 +58,11 @@ class PulpOpenV2ClusterConfig(Config):
     nb_pe:        int = cfg_field(default=8, desc="Number of processing elements")
     isa:          str = cfg_field(default='rv32imfc', desc="Base ISA string of the PEs")
     pulpnn:       bool = cfg_field(default=False, desc="PEs with the PULP-NN ISA extension")
+    nb_fpu:       int = cfg_field(default=4, desc=(
+        "FPUs shared by the PEs, PE i on FPU i % nb_fpu (NB_FPNEW of pulp-platform/pulp: 4, "
+        "8 for a private one per PE)"))
+    fp32_latency: int = cfg_field(default=0, desc=(
+        "Pipeline registers of the FP32 FMA of the FPUs (C_LAT_FP32, 0: combinational)"))
 
     base:         int = cfg_field(default=0x1000_0000, fmt="hex", desc="Cluster window base")
     size:         int = cfg_field(default=0x0040_0000, fmt="hex", desc="Cluster window size")
@@ -122,14 +127,17 @@ class PulpOpenV2Cluster(Component):
         # load-use delay (scoreboard_waw_after_writeback). A core gets 32 bits
         # per fetch (INSTR_RDATA_WIDTH = 32), so after a jump a 32-bit
         # instruction at a halfword address waits one more cycle for its
-        # second word (fetch_width, fetch_split_jump_stall).
+        # second word (fetch_width, fetch_split_jump_stall). The FPU works on
+        # the integer registers (PULP_ZFINX: a single register file, zfinx).
         core_class = Ri5kyNn if config.pulpnn else Ri5ky
         pes = [
             core_class(self, f'pe{i}', config=Ri5kyConfig(
                 isa=config.isa, hart_id=i, fetch_enable=False,
                 lsu_hold_on_async=True, lsu_elw_resume_cycles=2,
                 scoreboard_waw_after_writeback=True,
-                fetch_split_jump_stall=True, fetch_width=4))
+                fetch_split_jump_stall=True, fetch_width=4,
+                nb_fpu=config.nb_fpu, fp32_latency=config.fp32_latency,
+                zfinx=True))
             for i in range(nb_pe)
         ]
 

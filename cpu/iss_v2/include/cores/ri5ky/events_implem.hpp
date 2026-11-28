@@ -158,6 +158,12 @@ inline void Ri5kyEvents::event_scoreboard_stall(uint8_t reason)
     }
 }
 
+inline void Ri5kyEvents::event_resource_stall(int id, int64_t cycles)
+{
+    // A core waiting for its FPU, taken by another core
+    this->iss.csr.pccr_account(CSR_PCER_APU_CONT, cycles);
+}
+
 inline void Ri5kyEvents::event_insn_latency_account(iss_insn_t *insn,
                                                     int latency)
 {

@@ -82,7 +82,12 @@ class PulpOpenV2Board(Component):
         # software is built by the same PulpOS port (pulpos/pulp-open.py), for
         # the L2 of this chip
         self.set_target_name('pulp-open')
-        self.set_attributes(PulpOpenV2Attr(self, config.soc))
+        attr = PulpOpenV2Attr(self, config.soc)
+        self.set_attributes(attr)
+        # The FPUs of the cluster, attributes because the RTL platform is
+        # compiled for them
+        config.soc.cluster.nb_fpu = int(attr.cluster.nb_fpu)
+        config.soc.cluster.fp32_latency = int(attr.cluster.fp32_latency)
 
         chip = PulpOpenV2(self, 'chip', config=config)
 

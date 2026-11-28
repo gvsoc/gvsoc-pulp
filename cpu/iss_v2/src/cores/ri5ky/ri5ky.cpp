@@ -34,5 +34,28 @@ void Ri5ky::start()
         {
             item->u.insn.latency = 4;
         }
+
+        // The instructions executed by the FPU (fpnew behind the cluster
+        // APU interconnect), as in the v1 core (pulp_iss_wrapper.cpp). The
+        // tagging is common to every core of this ISA; what it costs (the
+        // FPU sharing and the FP32 FMA pipeline registers, attributes
+        // nb_fpu and fp32_latency) is the core's own, see
+        // Ri5kyEvents::start.
+        static const char *fpu_tags[] = {
+            "fadd", "fmadd", "fmul", "fconv", "fother",
+            "sfmadd", "sfadd", "sfmul", "sfconv", "sfother",
+        };
+        for (const char *tag : fpu_tags)
+        {
+            bool fp32_arith = std::string(tag) == "fadd" || std::string(tag) == "fmadd" ||
+                std::string(tag) == "fmul";
+            for (iss_decoder_item_t *item : *this->iss.decode.get_insns_from_tag(tag))
+            {
+                std::string label = item->u.insn.label;
+                item->u.insn.resource_id = fp32_arith && label.size() > 2 &&
+                    label.compare(label.size() - 2, 2, ".s") == 0 ?
+                    Ri5kyEvents::RESOURCE_FPU_FP32 : Ri5kyEvents::RESOURCE_FPU;
+            }
+        }
     }
 }
