@@ -125,8 +125,11 @@ private:
     vp::Trace trace;
     /// The io_v2 beat master (AW + W + B).
     vp::IoMaster bus;
-    /// Pool of size-0 requests the beats are taken from.
+    /// Pool of size-0 requests the beats are taken from, with user_width
+    /// user bytes.
     vp::IoReqAllocator *req_allocator;
+    /// Bytes of AXI user bits on the AW (IdmaAxiConfig::user_width).
+    int user_width;
 
     /// Data path width in bytes.
     int width;

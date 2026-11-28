@@ -44,6 +44,13 @@ class IdmaAxiConfig(Config):
         "AXI page (the RTL Burst_len, 8 upstream)."
     ))
 
+    user_width: int = cfg_field(default=0, desc=(
+        "Bytes of AXI user bits the manager drives (AWUSER, the RTL "
+        "UserWidth rounded up to bytes): the user field of the request, on "
+        "the AW of each of its write bursts, as the RTL legalizer does (AR "
+        "and W carry none). 0 for none."
+    ))
+
 
 class IdmaObiConfig(Config):
     """Parameters of an OBI manager.

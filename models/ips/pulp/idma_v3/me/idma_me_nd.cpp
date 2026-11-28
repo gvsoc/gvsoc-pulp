@@ -149,6 +149,7 @@ Idma1dReq *IdmaMeNd::build_1d()
     burst->src_max_llen = req->src_max_llen;
     burst->dst_max_llen = req->dst_max_llen;
     burst->compute = req->compute;
+    burst->user = req->user;
     burst->parent = req;
     req->nb_1d_alive++;
 

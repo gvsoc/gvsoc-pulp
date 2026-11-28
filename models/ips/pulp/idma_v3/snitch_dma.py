@@ -66,7 +66,8 @@ class SnitchDmaV3(gvsoc.systree.Component):
 
     def o_AXI_WRITE(self, itf: gvsoc.systree.SlaveItf):
         """Binds the AXI write master."""
-        self.itf_bind('axi_write', itf, signature=IoV2Beat(self.cfg.data_width))
+        self.itf_bind('axi_write', itf, signature=IoV2Beat(self.cfg.data_width,
+            user_width=self.cfg.axi.user_width))
 
     def i_PERF_EVENTS(self) -> gvsoc.systree.SlaveItf:
         """Totals of the AXI handshakes, read by the cluster performance

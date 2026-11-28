@@ -40,7 +40,8 @@ IdmaAxiWrite::IdmaAxiWrite(vp::Component *top, std::string itf_name, IdmaBackend
 
     this->traces.new_trace("trace", &this->trace, vp::DEBUG);
 
-    this->req_allocator = vp::IoReqAllocator::get(0);
+    this->user_width = cfg.user_width;
+    this->req_allocator = vp::IoReqAllocator::get(0, this->user_width);
 
     int log2_width = 0;
     while ((1 << log2_width) < this->width)
@@ -314,6 +315,17 @@ bool IdmaAxiWrite::tick(int64_t now)
     }
     beat->is_first = beat_idx == 0;
     beat->is_last = is_last;
+    if (this->user_width > 0)
+    {
+        // The request's user bits on the AW, i.e. the first beat; a pool
+        // beat keeps the bytes of its last use, so the others are cleared.
+        uint64_t user = beat->is_first ? split->req->user : 0;
+        uint8_t *bytes = beat->get_user();
+        for (int i = 0; i < this->user_width; i++)
+        {
+            bytes[i] = i < 8 ? (uint8_t)(user >> (8 * i)) : 0;
+        }
+    }
     beat->burst_id = ctx->slot;
     beat->initiator = ctx;
     beat->set_resp_status(vp::IO_RESP_OK);

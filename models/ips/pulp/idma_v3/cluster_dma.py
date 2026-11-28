@@ -134,7 +134,8 @@ class ClusterDmaV3(gvsoc.systree.Component):
 
     def o_AXI_WRITE(self, itf: gvsoc.systree.SlaveItf):
         """Binds the AXI write master (stream 0 destinations)."""
-        self.itf_bind('axi_write', itf, signature=IoV2Beat(self.cfg.data_width))
+        self.itf_bind('axi_write', itf, signature=IoV2Beat(self.cfg.data_width,
+            user_width=self.cfg.axi.user_width))
 
     def o_EVENT(self, core: int, itf: gvsoc.systree.SlaveItf):
         """Binds the completion event of one core (pulsed on every completion)."""

@@ -137,6 +137,9 @@ struct IdmaNdReq
     int dst_max_llen = 0;
     /// On-the-fly compute applied to the data (DMOPC).
     IdmaComputeCfg compute;
+    /// AXI user bits of the writes (idma_req_t user, set by DMUSER), on the
+    /// AW of every write burst, least significant byte first.
+    uint64_t user = 0;
     /// Transfer id returned to software and stream the request was launched on.
     uint32_t id = 0;
     int stream = 0;
@@ -161,6 +164,8 @@ struct Idma1dReq
     int dst_max_llen = 0;
     /// On-the-fly compute applied to the data (DMOPC).
     IdmaComputeCfg compute;
+    /// AXI user bits of the writes, as in IdmaNdReq.
+    uint64_t user = 0;
     /// opt.last: this is the last 1D of its ND transfer.
     bool super_last = true;
     IdmaNdReq *parent = nullptr;

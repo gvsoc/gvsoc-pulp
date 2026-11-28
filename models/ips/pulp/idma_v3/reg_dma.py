@@ -137,7 +137,8 @@ class RegDmaV3(gvsoc.systree.Component):
     def o_AXI_WRITE(self, itf: gvsoc.systree.SlaveItf):
         """Binds the AXI write master (write.protocol AXI)."""
         assert self.cfg.write.protocol == PROTOCOL_AXI, 'The writes are not on AXI'
-        self.itf_bind('axi_write', itf, signature=IoV2Beat(self.cfg.data_width))
+        self.itf_bind('axi_write', itf, signature=IoV2Beat(self.cfg.data_width,
+            user_width=self.cfg.write.axi.user_width))
 
     def o_OBI_READ(self, port: int, itf: gvsoc.systree.SlaveItf):
         """Binds one of the OBI read ports (read.protocol OBI)."""
