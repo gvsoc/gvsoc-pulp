@@ -48,6 +48,20 @@
  *   port, like the RTL IdTable routing. Works on any topology.
  *
  * Ports of absent neighbours are simply left unbound by the generator.
+ *
+ * Wide multicast (XY routing only), as the RTL floo_router with
+ * EnMulticast and floo_output_arbiter with EnCollectB:
+ * - A flit with the Multicast op goes to the set of outputs of
+ *   floo_route_xymask (FwdMode): along the row of its source first, then up
+ *   and down the columns of the set, ejected at every node of it. Each
+ *   output takes its copy on its own, through its arbiter; the flit leaves
+ *   its input once all of them have (the RTL past_handshakes_q).
+ * - A CollectB flit (the B of a multicast) waits at the head of its input
+ *   until a flit of the same multicast is at the head of every input
+ *   expected at this router (floo_route_xymask, reduction mode), then they
+ *   leave together as one, with the error of any of them, ahead of the
+ *   unicast flits of the output (floo_reduction_arbiter, prioritised by
+ *   floo_output_arbiter). Neither adds a cycle.
  */
 class RouterV2 : public vp::Component
 {
@@ -77,6 +91,12 @@ private:
     static void fsm_handler(vp::Block *__this, vp::ClockEvent *event);
     // Output port a request to node dest_id must leave through.
     int get_output_port(int dest_id);
+    // Multicast: the outputs (bit mask) a Multicast flit leaves through, and
+    // the inputs (bit mask) the CollectB flits of a multicast B come in on.
+    uint32_t mcast_outputs(FloonocReqV2 *req);
+    uint32_t collect_b_inputs(FloonocReqV2 *req);
+    // Take the head flit of an input.
+    FloonocReqV2 *pop_input(int in);
     // XY routing: next position on the way to dest_id and the port facing it.
     void get_next_router_pos(int dest_id, int &next_x, int &next_y);
     int get_req_queue(int from_x, int from_y);
@@ -118,8 +138,15 @@ private:
     int arb_next(uint32_t req, int rr);
     // Per-cycle scratch of the FSM, allocated once
     std::vector<bool> scratch_output_full;
-    std::vector<int> scratch_head_output;
+    // Outputs (bit mask) of the head flit of each input, and whether it is a
+    // CollectB flit.
+    std::vector<uint32_t> scratch_head_outputs;
+    std::vector<bool> scratch_collect;
     std::vector<uint32_t> scratch_valid_in;
+    // Outputs a multicast B left through in the cycle.
+    std::vector<bool> scratch_reduced;
+    // Per input: the outputs which took a copy of its head Multicast flit.
+    std::vector<uint32_t> past_handshakes;
     std::vector<std::unique_ptr<FloonocLinkSlave>> input_ports;
     std::vector<std::unique_ptr<FloonocLinkMaster>> output_ports;
     vp::ClockEvent fsm_event;

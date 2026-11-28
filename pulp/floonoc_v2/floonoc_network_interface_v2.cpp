@@ -115,7 +115,7 @@ void NetworkQueueV2::unstall()
     this->ni.fsm_event.enqueue();
 }
 
-void NetworkQueueV2::handle_req(vp::IoReq *req, bool wide, int input)
+void NetworkQueueV2::handle_req(vp::IoReq *req, bool wide, int input, int coll_op, int coll_mask)
 {
     this->trace.msg(vp::Trace::LEVEL_DEBUG, "Received %s burst from initiator (burst: %p, offset: 0x%x, size: 0x%x, is_write: %d, op: %d)\n",
                      wide ? "wide" : "narrow", req, req->get_addr(), req->get_size(), req->get_is_write(), req->get_opcode());
@@ -136,11 +136,17 @@ void NetworkQueueV2::handle_req(vp::IoReq *req, bool wide, int input)
     // flits.
     if (!req->get_is_write() || req->is_first)
     {
-        this->enqueue_router_req(req, true, wide, true, input);
+        this->enqueue_router_req(req, true, wide, true, input, coll_op, coll_mask);
     }
     if (req->get_is_write())
     {
-        this->enqueue_router_req(req, false, wide, true, input);
+        this->enqueue_router_req(req, false, wide, true, input, coll_op, coll_mask);
+        if (coll_op == FLOONOC_COLL_MULTICAST)
+        {
+            // Its W flits carry copies of the data, one per node of the
+            // set: the beat is consumed here.
+            req->free();
+        }
     }
     // The first flit leaves in the cycle the request arrives.
     this->check();
@@ -155,7 +161,7 @@ void NetworkQueueV2::handle_rsp(FloonocReqV2 *req, bool is_address, int input)
 
 
 void NetworkQueueV2::enqueue_router_req(vp::IoReq *req, bool is_address, bool wide, bool is_req,
-    int input)
+    int input, int coll_op, int coll_mask)
 {
     uint64_t burst_base = req->get_addr();
     uint64_t burst_size = req->get_size();
@@ -247,6 +253,19 @@ void NetworkQueueV2::enqueue_router_req(vp::IoReq *req, bool is_address, bool wi
         router_req->owns_beat = !is_address && req->get_opcode() == vp::WRITE
             && size == req->get_size();
 
+        // A multicast: every flit of the packet, the AW included, carries
+        // it (the routers fork the packet on it). The W flits carry their
+        // data by value, a copy going to each node of the set, the beat
+        // being consumed at the source: they are accounted as encapsulated
+        // beats on the B return path.
+        router_req->coll_op = coll_op;
+        router_req->coll_mask = coll_op == FLOONOC_COLL_MULTICAST ? coll_mask : 0;
+        if (coll_op == FLOONOC_COLL_MULTICAST && !is_address)
+        {
+            router_req->set_payload(burst_data, size);
+            router_req->owns_beat = true;
+        }
+
         // One B per write burst: a whole beat that is not the last of its
         // burst gets no B back, it is acked here, when issued. The B of the
         // last beat, behind it on the same route, closes the burst.
@@ -323,6 +342,8 @@ void NetworkQueueV2::enqueue_router_rsp(FloonocReqV2 *req, bool is_address, int 
     router_req->initiator = req->initiator;
     router_req->owns_beat = req->owns_beat;
     router_req->silent_b = false;
+    router_req->coll_op = req->coll_op;
+    router_req->coll_mask = req->coll_mask;
     router_req->set_size(req->get_size());
     // A read-data response flit carries its data slice BY VALUE across the
     // mesh (like the RTL chimney's R flits): the incoming req's data points
@@ -695,6 +716,65 @@ void NetworkInterfaceV2::reset(bool active)
     }
 }
 
+void NetworkInterfaceV2::decode_collective(vp::IoReq *req, int &coll_op, int &coll_mask)
+{
+    coll_op = FLOONOC_COLL_UNICAST;
+    coll_mask = 0;
+    uint8_t *user = req->get_user();
+    int user_width = this->cfg.wide_user_width;
+    if (!this->cfg.wide_multicast || user == NULL)
+    {
+        return;
+    }
+    // {collective_mask, collective_op}, least significant byte first
+    uint64_t bits = 0;
+    for (int i = 0; i < user_width && i < 8; i++)
+    {
+        bits |= (uint64_t)user[i] << (8 * i);
+    }
+    int op = bits & ((1 << FLOONOC_COLL_OP_BITS) - 1);
+    if (op != FLOONOC_COLL_MULTICAST)
+    {
+        return;
+    }
+    uint64_t mask = bits >> FLOONOC_COLL_OP_BITS;
+    int mask_x = (mask >> this->cfg.collective_x_offset) & ((1 << this->cfg.collective_x_len) - 1);
+    int mask_y = (mask >> this->cfg.collective_y_offset) & ((1 << this->cfg.collective_y_len) - 1);
+    coll_op = FLOONOC_COLL_MULTICAST;
+    coll_mask = floonoc_xy_node_id(mask_x, mask_y);
+
+    // Without loopback (the RTL NoLoopback default), the source gets no
+    // copy, and the merge of the Bs waits for its own forever, on the RTL
+    // too.
+    const FloonocMappingV2 *entry = this->get_entry(req->get_addr(), req->get_size());
+    int self = this->cfg.node_id;
+    if (entry != NULL &&
+        ((floonoc_xy_node_x(self) ^ floonoc_xy_node_x(entry->node_id)) & ~mask_x) == 0 &&
+        ((floonoc_xy_node_y(self) ^ floonoc_xy_node_y(entry->node_id)) & ~mask_y) == 0)
+    {
+        this->trace.fatal("Multicast to 0x%lx (mask: 0x%lx) includes its source node, which "
+            "is not supported\n", req->get_addr(), mask);
+    }
+}
+
+uint64_t NetworkInterfaceV2::mcast_target_addr(FloonocReqV2 *req)
+{
+    uint64_t addr_mask =
+        ((uint64_t)floonoc_xy_node_x(req->coll_mask) << this->cfg.collective_x_offset) |
+        ((uint64_t)floonoc_xy_node_y(req->coll_mask) << this->cfg.collective_y_offset);
+    uint64_t own =
+        ((uint64_t)floonoc_xy_node_x(this->cfg.node_id) << this->cfg.collective_x_offset) |
+        ((uint64_t)floonoc_xy_node_y(this->cfg.node_id) << this->cfg.collective_y_offset);
+    uint64_t addr = (req->initiator_addr & ~addr_mask) | (own & addr_mask);
+    const FloonocMappingV2 *entry = this->get_entry(addr, req->get_size());
+    if (entry == NULL || entry->node_id != this->cfg.node_id)
+    {
+        this->trace.fatal("Multicast write to 0x%lx (from 0x%lx) is not in this node\n", addr,
+            req->initiator_addr);
+    }
+    return addr - entry->remove_offset;
+}
+
 int NetworkInterfaceV2::get_req_nw(bool is_wide, bool is_write)
 {
     if (is_wide)
@@ -829,6 +909,11 @@ vp::IoReqStatus NetworkInterfaceV2::handle_req(vp::IoReq *req, bool wide)
         // gets its own B flit, as before. A single data-less pool ack answers
         // the whole burst once its last B flit is back. Atomics keep the
         // classic round-trip (keyed on opcode == WRITE, not get_is_write()).
+        int coll_op = FLOONOC_COLL_UNICAST, coll_mask = 0;
+        if (wide && req->get_opcode() == vp::WRITE && req->is_first)
+        {
+            this->decode_collective(req, coll_op, coll_mask);
+        }
         if (req->get_opcode() == vp::WRITE)
         {
             this->traces.assert(req->allocator != nullptr,
@@ -847,6 +932,8 @@ vp::IoReqStatus NetworkInterfaceV2::handle_req(vp::IoReq *req, bool wide)
                     it = bursts.emplace(req->burst_id, WrTrack{}).first;
                     it->second.initiator = req->initiator;
                     it->second.base = req->get_addr();
+                    it->second.coll_op = coll_op;
+                    it->second.coll_mask = coll_mask;
                 }
                 else
                 {
@@ -856,6 +943,8 @@ vp::IoReqStatus NetworkInterfaceV2::handle_req(vp::IoReq *req, bool wide)
                     this->traces.assert(it->second.initiator == req->initiator,
                         "write beats of one burst must carry the same initiator (req: %p)",
                         req);
+                    coll_op = it->second.coll_op;
+                    coll_mask = it->second.coll_mask;
                 }
                 it->second.issued_bytes += req->get_size();
                 it->second.seen_last |= req->is_last;
@@ -863,7 +952,7 @@ vp::IoReqStatus NetworkInterfaceV2::handle_req(vp::IoReq *req, bool wide)
         }
 
         *queue = req;
-        carrier.handle_req(req, wide, input);
+        carrier.handle_req(req, wide, input, coll_op, coll_mask);
         this->fsm_event.enqueue();
         return vp::IO_REQ_GRANTED;
     }
@@ -909,6 +998,22 @@ vp::IoReq *NetworkInterfaceV2::make_target_req(FloonocReqV2 *req)
 
     if (req->get_opcode() == vp::WRITE)
     {
+        if (req->coll_op == FLOONOC_COLL_MULTICAST)
+        {
+            // A copy of a multicast write beat (the source consumed the
+            // beat): its own pool beat, at the address of this node.
+            vp::IoReq *beat = this->rsp_allocator[1]->alloc();
+            beat->prepare();
+            beat->set_addr(this->mcast_target_addr(req));
+            beat->set_size(req->get_size());
+            beat->set_opcode(vp::WRITE);
+            memcpy(beat->get_data(), req->get_data(), req->get_size());
+            beat->is_first = true;
+            beat->is_last = true;
+            beat->burst_id = -1;
+            beat->initiator = req;
+            return beat;
+        }
         if (req->owns_beat)
         {
             vp::IoReq *beat = req->burst;
@@ -1445,6 +1550,13 @@ void NetworkInterfaceV2::handle_response(FloonocReqV2 *req)
                 req->set_size(0);
             }
             req->dest_id = req->src_id;
+            if (req->coll_op == FLOONOC_COLL_MULTICAST)
+            {
+                // The B of a node of a multicast set, merged with the others
+                // by the routers on the way back.
+                req->coll_op = FLOONOC_COLL_COLLECT_B;
+                req->src_id = this->cfg.node_id;
+            }
             this->rsp_queue.handle_rsp(req, true, req->wide ? NetworkQueueV2::IN_RSP_WIDE_B :
                 NetworkQueueV2::IN_RSP_NARROW_B);
         }

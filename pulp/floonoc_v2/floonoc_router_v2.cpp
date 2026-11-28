@@ -74,8 +74,11 @@ RouterV2::RouterV2(vp::ComponentConf &config)
     }
 
     this->scratch_output_full.resize(this->nb_ports);
-    this->scratch_head_output.resize(this->nb_ports);
+    this->scratch_head_outputs.resize(this->nb_ports);
+    this->scratch_collect.resize(this->nb_ports);
     this->scratch_valid_in.resize(this->nb_ports);
+    this->scratch_reduced.resize(this->nb_ports);
+    this->past_handshakes.resize(this->nb_ports);
 
     // The arbiters keep their request vectors as 32-bit masks
     if (this->nb_ports > 32)
@@ -169,26 +172,123 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         }
     }
 
-    // Output of the head flit of each input, -1 if none.
-    std::vector<int> &head_output = _this->scratch_head_output;
+    // Outputs of the head flit of each input, none if empty.
+    std::vector<uint32_t> &head_outputs = _this->scratch_head_outputs;
+    std::vector<bool> &collect = _this->scratch_collect;
     for (int in = 0; in < nb_ports; in++)
     {
         vp::Queue *queue = _this->input_queues[in];
-        head_output[in] = queue->empty() ? -1 :
-            _this->get_output_port(((FloonocReqV2 *)queue->head())->dest_id);
+        head_outputs[in] = 0;
+        collect[in] = false;
+        if (queue->empty())
+        {
+            continue;
+        }
+        FloonocReqV2 *req = (FloonocReqV2 *)queue->head();
+        if (_this->xy_routing && req->coll_op == FLOONOC_COLL_MULTICAST)
+        {
+            // Never back where it came from (the RTL NoLoopback)
+            head_outputs[in] = _this->mcast_outputs(req) & ~(1u << in);
+            if (head_outputs[in] == 0)
+            {
+                _this->trace.fatal("Multicast flit with no output (src: 0x%x, dest: 0x%x, "
+                    "mask: 0x%x)\n", req->src_id, req->dest_id, req->coll_mask);
+            }
+        }
+        else
+        {
+            head_outputs[in] = 1u << _this->get_output_port(req->dest_id);
+            collect[in] = _this->xy_routing && req->coll_op == FLOONOC_COLL_COLLECT_B;
+        }
+    }
+
+    // Multicast Bs, ahead of the arbiters (floo_output_arbiter): at each
+    // output, the CollectB flits of the lowest input whose expected inputs
+    // all have one of the same multicast at their head leave as one.
+    std::vector<bool> &reduced = _this->scratch_reduced;
+    std::fill(reduced.begin(), reduced.end(), false);
+    for (int in = 0; in < nb_ports; in++)
+    {
+        if (!collect[in])
+        {
+            continue;
+        }
+        int out = __builtin_ctz(head_outputs[in]);
+        if (reduced[out] || output_full[out])
+        {
+            continue;
+        }
+        FloonocReqV2 *req = (FloonocReqV2 *)_this->input_queues[in]->head();
+        uint32_t expected = _this->collect_b_inputs(req);
+        if (!((expected >> in) & 1))
+        {
+            _this->trace.fatal("Multicast B on an unexpected input (input: %d, src: 0x%x, "
+                "dest: 0x%x, mask: 0x%x)\n", in, req->src_id, req->dest_id, req->coll_mask);
+        }
+        bool ready = true;
+        for (int e = 0; e < nb_ports && ready; e++)
+        {
+            if ((expected >> e) & 1)
+            {
+                FloonocReqV2 *other = collect[e] ? (FloonocReqV2 *)_this->input_queues[e]->head()
+                    : NULL;
+                ready = other != NULL && head_outputs[e] == head_outputs[in] &&
+                    other->dest_id == req->dest_id && other->coll_mask == req->coll_mask;
+            }
+        }
+        if (!ready)
+        {
+            continue;
+        }
+        // The flit of the lowest input goes on, with the error of any
+        FloonocReqV2 *merged = NULL;
+        for (int e = 0; e < nb_ports; e++)
+        {
+            if ((expected >> e) & 1)
+            {
+                FloonocReqV2 *flit = _this->pop_input(e);
+                collect[e] = false;
+                head_outputs[e] = 0;
+                if (merged == NULL)
+                {
+                    merged = flit;
+                }
+                else
+                {
+                    if (flit->get_resp_status() == vp::IO_RESP_INVALID)
+                    {
+                        merged->set_resp_status(vp::IO_RESP_INVALID);
+                    }
+                    FloonocReqV2Allocator::get()->free(flit);
+                }
+            }
+        }
+        _this->trace.msg(vp::Trace::LEVEL_DEBUG, "Merged multicast B (inputs: 0x%x, port: %d)\n",
+            expected, out);
+        _this->output_queues[out]->push_back(merged, 0);
+        reduced[out] = true;
     }
 
     // One arbiter per output, as the RTL floo_wormhole_arbiter: it arbitrates
     // the inputs valid at the last tail flit (valid_q), an rr_arb_tree with
     // FairArb and LockIn, and lets the selected input through if it is valid
-    // and the output FIFO has room. A flit wins only its own output.
+    // and the output FIFO has room. A flit wins only its own output, a
+    // Multicast flit each of its outputs which did not take it yet.
     std::vector<uint32_t> &valid_in = _this->scratch_valid_in;
     std::fill(valid_in.begin(), valid_in.end(), 0);
     for (int in = 0; in < nb_ports; in++)
     {
-        if (head_output[in] != -1)
+        if (collect[in])
         {
-            valid_in[head_output[in]] |= 1 << in;
+            continue;
+        }
+        uint32_t outputs = head_outputs[in] & ~_this->past_handshakes[in];
+        for (int out = 0; out < nb_ports; out++)
+        {
+            if ((outputs >> out) & 1)
+            {
+                valid_in[out] |= 1u << in;
+            }
         }
     }
 
@@ -207,19 +307,35 @@ void RouterV2::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
         int idx = req_o ? _this->arb_select(req_d, arb.rr_q) : 0;
         int sel = valid_i ? idx : 0;
         bool valid_o = (valid_i >> sel) & 1;
-        bool ready_i = !output_full[out];
+        // A multicast B going out takes the output in the cycle
+        bool ready_i = !output_full[out] && !reduced[out];
         bool last_out = false;
 
         if (valid_o && ready_i)
         {
-            vp::Queue *queue = _this->input_queues[sel];
-            FloonocReqV2 *req = (FloonocReqV2 *)queue->pop();
+            FloonocReqV2 *req = (FloonocReqV2 *)_this->input_queues[sel]->head();
             last_out = req->is_last;
-            if (queue->size() == _this->queue_capacity[sel] - 1)
+            uint32_t outputs = head_outputs[sel];
+            if (outputs == (1u << out))
             {
-                _this->input_ports[sel]->unstall();
+                _this->output_queues[out]->push_back(_this->pop_input(sel), 0);
             }
-            _this->output_queues[out]->push_back(req, 0);
+            else
+            {
+                // A copy of a Multicast flit: the last output to take it gets
+                // the flit itself.
+                _this->past_handshakes[sel] |= 1u << out;
+                if (_this->past_handshakes[sel] == outputs)
+                {
+                    _this->past_handshakes[sel] = 0;
+                    _this->output_queues[out]->push_back(_this->pop_input(sel), 0);
+                }
+                else
+                {
+                    _this->output_queues[out]->push_back(
+                        FloonocReqV2Allocator::get()->clone(req), 0);
+                }
+            }
         }
         else if (valid_o)
         {
@@ -284,6 +400,80 @@ int RouterV2::arb_next(uint32_t req, int rr)
         if ((req >> i) & 1) return i;
     }
     return rr;
+}
+
+FloonocReqV2 *RouterV2::pop_input(int in)
+{
+    vp::Queue *queue = this->input_queues[in];
+    FloonocReqV2 *req = (FloonocReqV2 *)queue->pop();
+    if (queue->size() == this->queue_capacity[in] - 1)
+    {
+        this->input_ports[in]->unstall();
+    }
+    return req;
+}
+
+uint32_t RouterV2::mcast_outputs(FloonocReqV2 *req)
+{
+    // floo_route_xymask, FwdMode: from the source, along its row (X) to the
+    // columns of the set, then up and down them (Y), ejected at every node
+    // of the set (its ID matches the destination outside the mask bits).
+    int x = this->cfg.x, y = this->cfg.y;
+    int dst_x = floonoc_xy_node_x(req->dest_id), dst_y = floonoc_xy_node_y(req->dest_id);
+    int src_x = floonoc_xy_node_x(req->src_id), src_y = floonoc_xy_node_y(req->src_id);
+    int mask_x = floonoc_xy_node_x(req->coll_mask), mask_y = floonoc_xy_node_y(req->coll_mask);
+    int max_x = dst_x | mask_x, min_x = dst_x & ~mask_x;
+    int max_y = dst_y | mask_y, min_y = dst_y & ~mask_y;
+    bool in_x = ((x ^ dst_x) & ~mask_x) == 0;
+    bool in_y = ((y ^ dst_y) & ~mask_y) == 0;
+
+    uint32_t outputs = 0;
+    if (in_x && in_y)
+    {
+        outputs |= 1u << DIR_LOCAL;
+    }
+    if (y == src_y)
+    {
+        if (x >= src_x && x < max_x) outputs |= 1u << DIR_RIGHT;
+        if (x <= src_x && x > min_x) outputs |= 1u << DIR_LEFT;
+    }
+    if (in_x)
+    {
+        if (y >= src_y && y < max_y) outputs |= 1u << DIR_UP;
+        if (y <= src_y && y > min_y) outputs |= 1u << DIR_DOWN;
+    }
+    return outputs;
+}
+
+uint32_t RouterV2::collect_b_inputs(FloonocReqV2 *req)
+{
+    // floo_route_xymask, reduction mode: the Bs of the nodes of the set
+    // (src_id is one of them) come back to the source (dest_id) on XY
+    // routes, along the rows of the set first, then down the column of the
+    // source. The inputs are named after the neighbour they come from.
+    int x = this->cfg.x, y = this->cfg.y;
+    int dst_x = floonoc_xy_node_x(req->dest_id), dst_y = floonoc_xy_node_y(req->dest_id);
+    int src_x = floonoc_xy_node_x(req->src_id), src_y = floonoc_xy_node_y(req->src_id);
+    int mask_x = floonoc_xy_node_x(req->coll_mask), mask_y = floonoc_xy_node_y(req->coll_mask);
+    bool in_x = ((x ^ src_x) & ~mask_x) == 0;
+    bool in_y = ((y ^ src_y) & ~mask_y) == 0;
+
+    uint32_t inputs = 0;
+    if (in_x && in_y)
+    {
+        inputs |= 1u << DIR_LOCAL;
+    }
+    if (x == dst_x)
+    {
+        if (y >= dst_y && y < (src_y | mask_y)) inputs |= 1u << DIR_UP;
+        if (y <= dst_y && y > (src_y & ~mask_y)) inputs |= 1u << DIR_DOWN;
+    }
+    if (in_y)
+    {
+        if (x >= dst_x && x < (src_x | mask_x)) inputs |= 1u << DIR_RIGHT;
+        if (x <= dst_x && x > (src_x & ~mask_x)) inputs |= 1u << DIR_LEFT;
+    }
+    return inputs;
 }
 
 int RouterV2::get_output_port(int dest_id)
@@ -395,6 +585,7 @@ void RouterV2::reset(bool active)
             *this->stalled_queues[i] = false;
             this->unstall_cycle[i] = -1;
             this->arbiters[i] = OutputArbiter();
+            this->past_handshakes[i] = 0;
         }
     }
 }

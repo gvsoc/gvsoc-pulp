@@ -64,7 +64,10 @@ public:
     void check();
     // The flits go to the arbiter input given by the caller (IN_*), the one
     // it reserved.
-    void handle_req(vp::IoReq *req, bool wide, int input);
+    // coll_op / coll_mask: the collective operation of a write burst and its
+    // node ID mask (FloonocReqV2), for all its flits.
+    void handle_req(vp::IoReq *req, bool wide, int input, int coll_op = FLOONOC_COLL_UNICAST,
+        int coll_mask = 0);
     void handle_rsp(FloonocReqV2 *req, bool is_address, int input);
     // Whether the input can take a flit. If not, the input remembers that its
     // producer is owed a notification (NetworkInterfaceV2::input_room) when
@@ -72,7 +75,8 @@ public:
     bool reserve(int input);
 
 private:
-    void enqueue_router_req(vp::IoReq *req, bool is_address, bool wide, bool is_req, int input);
+    void enqueue_router_req(vp::IoReq *req, bool is_address, bool wide, bool is_req, int input,
+        int coll_op, int coll_mask);
     void enqueue_router_rsp(FloonocReqV2 *req, bool is_address, int input);
     int next_input();
     void send_router_req(int input);
@@ -170,6 +174,15 @@ private:
     // Input `input` of the queue of link nw has room again.
     void input_room(int nw, int input);
     static void fsm_handler(vp::Block *__this, vp::ClockEvent *event);
+    // Wide multicast: the collective operation and node ID mask of a wide
+    // write burst from the AXI user bits of its first beat (as the RTL
+    // chimney: the address mask bits of the node X and Y fields of the
+    // address, cfg.collective_*), unicast for anything but a multicast.
+    void decode_collective(vp::IoReq *req, int &coll_op, int &coll_mask);
+    // The address a node of a multicast set writes to: the address of the
+    // write with the masked bits of the X and Y fields replaced by its own,
+    // as the RTL meta buffer does, then translated by the memory map.
+    uint64_t mcast_target_addr(FloonocReqV2 *req);
     int get_req_nw(bool is_wide, bool is_write);
     int get_rsp_nw(bool is_wide, bool is_write);
     const FloonocMappingV2 *get_entry(uint64_t base, uint64_t size);
@@ -222,6 +235,10 @@ private:
         bool error = false;
         void *initiator = nullptr;
         uint64_t base = 0;
+        // Collective operation of the burst, from the user bits of its
+        // first beat, for the flits of the next ones.
+        int coll_op = FLOONOC_COLL_UNICAST;
+        int coll_mask = 0;
     };
     std::map<int64_t, WrTrack> wr_bursts[2];
 

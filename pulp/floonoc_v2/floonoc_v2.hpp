@@ -57,6 +57,19 @@ static inline int floonoc_xy_node_y(int node_id)
 }
 
 /**
+ * Collective operations of a flit (the RTL floo_pkg::collect_op_e, 4 bits,
+ * also the collective_op of the AXI user field). Only the wide multicast
+ * is modelled: a write with the Multicast op goes to every node whose ID
+ * matches its destination outside the bits of its collective mask, and the
+ * B of each of them comes back as CollectB, merged by the routers into one.
+ */
+static constexpr int FLOONOC_COLL_UNICAST = 0;
+static constexpr int FLOONOC_COLL_MULTICAST = 1;
+static constexpr int FLOONOC_COLL_COLLECT_B = 14;
+// Bits of the collective_op in the AXI user field, under collective_mask.
+static constexpr int FLOONOC_COLL_OP_BITS = 4;
+
+/**
  * Subclass of v2 vp::IoReq used to carry per-mesh metadata that the v1 model
  * stored in the IoReq arg-stack. v2 has no arg stack, so we attach the data as
  * regular fields on a subclass that the NI allocates and the routers downcast.
@@ -105,6 +118,12 @@ public:
     bool is_address;
     // Pre-translation address, used for VCD traces in the routers.
     uint64_t initiator_addr;
+    // Collective operation (FLOONOC_COLL_*), and the node ID mask of a
+    // multicast and of its B (the RTL collective_mask: in the node ID
+    // packing, the X and Y bits which are wildcards), 0 for a unicast. For
+    // a CollectB flit, src_id is the node of the multicast set answering.
+    int coll_op;
+    int coll_mask;
     // Payload storage for read-response flits. Read burst requests are
     // data-less (io_v2 beat protocol) and the target's response beats are
     // pooled objects recycled as soon as they are consumed, so a response
@@ -179,7 +198,22 @@ public:
         req->wide = false;
         req->initiator_addr = 0;
         req->dest_id = req->src_id = 0;
+        req->coll_op = FLOONOC_COLL_UNICAST;
+        req->coll_mask = 0;
         return req;
+    }
+
+    // A copy of a flit, for each branch of a multicast fork but one. Its
+    // payload is its own copy.
+    FloonocReqV2 *clone(FloonocReqV2 *req)
+    {
+        FloonocReqV2 *copy = this->alloc();
+        *copy = *req;
+        if (!req->payload.empty() && req->get_data() == req->payload.data())
+        {
+            copy->set_data(copy->payload.data());
+        }
+        return copy;
     }
 
     void free(FloonocReqV2 *req)

@@ -170,6 +170,23 @@ class FloonocNetworkInterfaceV2Config(Config):
         "the memory map at construction and against each request at runtime "
         "(asserts builds). 0 disables the checks"
     ))
+    wide_user_width: int = cfg_field(default=0, dump=True, desc=(
+        "Bytes of AXI user bits on the wide input (AWUSER), 0 for none"
+    ))
+    wide_multicast: bool = cfg_field(default=False, dump=True, desc=(
+        "Wide multicast (the RTL EnWideMulticast): a wide write whose user "
+        "bits {collective_mask, collective_op} have the Multicast op goes to "
+        "every node whose address matches it outside the mask bits"
+    ))
+    collective_x_offset: int = cfg_field(default=0, dump=True, desc=(
+        "Address bit of the node X field the collective mask applies to (the "
+        "RTL CollectiveSam mask_x offset)"
+    ))
+    collective_x_len: int = cfg_field(default=0, dump=True, desc="Bits of the node X field")
+    collective_y_offset: int = cfg_field(default=0, dump=True, desc=(
+        "Address bit of the node Y field (CollectiveSam mask_y offset)"
+    ))
+    collective_y_len: int = cfg_field(default=0, dump=True, desc="Bits of the node Y field")
     mappings: list[FloonocMappingV2] = cfg_field(default_factory=list, init=False, desc=(
         "Memory map of the NoC, the same list for all its NIs (FloonocMemoryMapV2)"
     ))
@@ -208,6 +225,30 @@ class FloonocMemoryMapV2(Config):
             remove_offset=remove_offset)
         mapping.adopt(self)
         self.mappings.append(mapping)
+
+
+class FlooNocV2Collective:
+    """Wide multicast of a mesh (the RTL EnWideMulticast and CollectiveSam).
+
+    A wide write with the Multicast op in its AXI user bits ({collective_mask,
+    collective_op}, user_width bytes) goes to every node whose address
+    matches it outside the mask bits. The mask applies to the node X and Y
+    fields of the addresses: x_len bits at x_offset, y_len bits at y_offset,
+    the node at mesh position (x, y) owning the addresses with those values.
+    """
+
+    def __init__(self, user_width: int, x_offset: int, x_len: int, y_offset: int, y_len: int):
+        self.user_width = user_width
+        self.x_offset = x_offset
+        self.x_len = x_len
+        self.y_offset = y_offset
+        self.y_len = y_len
+
+    def ni_fields(self) -> dict:
+        """The fields of the NI config."""
+        return dict(wide_user_width=self.user_width, wide_multicast=True,
+            collective_x_offset=self.x_offset, collective_x_len=self.x_len,
+            collective_y_offset=self.y_offset, collective_y_len=self.y_len)
 
 
 class FloonocRouterV2(gvsoc.systree.Component):
@@ -249,12 +290,14 @@ class FloonocNetworkInterfaceV2(gvsoc.systree.Component):
 
         self.narrow_width = config.narrow_width
         self.wide_width = config.wide_width
+        self.wide_user_width = config.wide_user_width
 
     def i_NARROW_INPUT(self) -> gvsoc.systree.SlaveItf:
         return gvsoc.systree.SlaveItf(self, 'narrow_input', signature=IoV2Beat(self.narrow_width))
 
     def i_WIDE_INPUT(self) -> gvsoc.systree.SlaveItf:
-        return gvsoc.systree.SlaveItf(self, 'wide_input', signature=IoV2Beat(self.wide_width))
+        return gvsoc.systree.SlaveItf(self, 'wide_input', signature=IoV2Beat(self.wide_width,
+            user_width=self.wide_user_width))
 
     def o_NARROW_OUTPUT(self, itf: gvsoc.systree.SlaveItf):
         self.itf_bind('narrow_output', itf, signature=IoV2Beat(self.narrow_width))
@@ -312,8 +355,12 @@ class FlooNocV2MeshFabric:
 
     def __init__(self, container: gvsoc.systree.Component, narrow_width: int, wide_width: int,
             dim_x: int, dim_y: int, ni_outstanding_reqs: int=8, router_input_queue_size: int=2,
-            mappings: dict=None, max_burst_size: int=4096):
+            mappings: dict=None, max_burst_size: int=4096,
+            collective: FlooNocV2Collective=None):
         self.container = container
+        # Wide multicast, None for none.
+        self.collective = collective
+        self.wide_user_width = collective.user_width if collective is not None else 0
         self.narrow_width = narrow_width
         self.wide_width = wide_width
         self.dim_x = dim_x
@@ -352,7 +399,8 @@ class FlooNocV2MeshFabric:
         return FloonocNetworkInterfaceV2Config(node_id=xy_node_id(x, y),
             narrow_width=self.narrow_width, wide_width=self.wide_width,
             ni_outstanding_reqs=self.ni_outstanding_reqs,
-            max_burst_size=self.max_burst_size)
+            max_burst_size=self.max_burst_size,
+            **(self.collective.ni_fields() if self.collective is not None else {}))
 
     def _get_tile(self, name: str, x: int, y: int) -> FloonocTileV2:
         tile = self._tiles.get(name)
@@ -420,7 +468,8 @@ class FlooNocV2MeshFabric:
             tile_comp.itf_bind('narrow_input', ni.i_NARROW_INPUT(),
                 signature=IoV2Beat(self.narrow_width), composite_bind=True)
             tile_comp.itf_bind('wide_input', ni.i_WIDE_INPUT(),
-                signature=IoV2Beat(self.wide_width), composite_bind=True)
+                signature=IoV2Beat(self.wide_width, user_width=self.wide_user_width),
+                composite_bind=True)
             ni.o_NARROW_OUTPUT(gvsoc.systree.SlaveItf(tile_comp, 'narrow_output',
                 signature=IoV2Beat(self.narrow_width)))
             ni.o_WIDE_OUTPUT(gvsoc.systree.SlaveItf(tile_comp, 'wide_output',
@@ -450,7 +499,7 @@ class FlooNocV2MeshFabric:
         ni, tile = self._nis[(x, y)]
         if tile is not None:
             return gvsoc.systree.SlaveItf(tile, 'wide_input',
-                signature=IoV2Beat(self.wide_width))
+                signature=IoV2Beat(self.wide_width, user_width=self.wide_user_width))
         return ni.i_WIDE_INPUT()
 
     def o_NARROW_BIND(self, itf: gvsoc.systree.SlaveItf, x: int, y: int):
@@ -602,7 +651,7 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
     """
     def __init__(self, parent: gvsoc.systree.Component, name, narrow_width: int, wide_width:int,
             dim_x: int, dim_y:int, ni_outstanding_reqs: int=8, router_input_queue_size: int=2,
-            max_burst_size: int=4096):
+            max_burst_size: int=4096, collective: FlooNocV2Collective=None):
         super().__init__(parent, name)
 
         self.add_property('mappings', {})
@@ -614,6 +663,7 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
         self.add_property('dim_x', dim_x)
         self.add_property('dim_y', dim_y)
         self.add_property('router_input_queue_size', router_input_queue_size)
+        self.wide_user_width = collective.user_width if collective is not None else 0
 
         # The fabric shares the 'mappings' property dict so both o_MAP-style
         # calls and direct property pokes keep feeding the NIs.
@@ -621,7 +671,8 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
             wide_width=wide_width, dim_x=dim_x, dim_y=dim_y,
             ni_outstanding_reqs=ni_outstanding_reqs,
             router_input_queue_size=router_input_queue_size,
-            mappings=self.get_property('mappings'), max_burst_size=max_burst_size)
+            mappings=self.get_property('mappings'), max_burst_size=max_burst_size,
+            collective=collective)
 
     def __add_mapping(self, name: str, base: int, size: int, x: int, y: int, remove_offset:int =0):
         self._fabric.add_mapping(name, base=base, size=size, x=x, y=y, remove_offset=remove_offset)
@@ -642,7 +693,7 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
         self.itf_bind(f'narrow_input_{x}_{y}', self._fabric.i_NARROW_INPUT(x, y),
             signature=IoV2Beat(narrow_width), composite_bind=True)
         self.itf_bind(f'wide_input_{x}_{y}', self._fabric.i_WIDE_INPUT(x, y),
-            signature=IoV2Beat(wide_width), composite_bind=True)
+            signature=IoV2Beat(wide_width, user_width=self.wide_user_width), composite_bind=True)
         self._fabric.o_NARROW_BIND(gvsoc.systree.SlaveItf(self, f'ni_narrow_{x}_{y}',
             signature=IoV2Beat(narrow_width)), x, y)
         self._fabric.o_WIDE_BIND(gvsoc.systree.SlaveItf(self, f'ni_wide_{x}_{y}',
@@ -682,7 +733,7 @@ class FlooNocV22dMeshNarrowWide(gvsoc.systree.Component):
 
     def i_WIDE_INPUT(self, x: int, y: int) -> gvsoc.systree.SlaveItf:
         return gvsoc.systree.SlaveItf(self, f'wide_input_{x}_{y}',
-            signature=IoV2Beat(self.get_property('wide_width')))
+            signature=IoV2Beat(self.get_property('wide_width'), user_width=self.wide_user_width))
 
     def finalize(self):
         self._fabric.finalize()
