@@ -2,7 +2,7 @@ import gvsoc.systree
 import gvsoc.runner
 import vp.clock_domain
 from gvrun.parameter import TargetParameter
-from pulp.mxcore.mxcore import MXCore
+from pulp.mxcore.mxcore import DEFAULT_INPUT_BLOCK_BYTES, MXCore
 from testbench import Testbench
 
 
@@ -17,10 +17,14 @@ class Test(gvsoc.systree.Component):
         vs = TargetParameter(self, name='vs', value=32, description='MXCore hardware byte lanes').get_value()
         reuse = TargetParameter(self, name='reuse', value=64, description='MXCore row reuse').get_value()
         npe = TargetParameter(self, name='npe', value=32, description='MXCore parallel dot products').get_value()
+        input_block_bytes = TargetParameter(self, name='input_block_bytes', value=DEFAULT_INPUT_BLOCK_BYTES,
+                                            description='MXCore input bytes per E8M0 scale').get_value()
 
-        dut = MXCore(self, 'dut', vector_size=vs, reuse=reuse, npe=npe, num_cores=1)
+        dut = MXCore(self, 'dut', vector_size=vs, reuse=reuse, npe=npe, num_cores=1,
+                     input_block_bytes=input_block_bytes)
 
-        testbench = Testbench(self, 'testbench', m=m, k=k, n=n, vs=vs, reuse=reuse, npe=npe)
+        testbench = Testbench(self, 'testbench', m=m, k=k, n=n, vs=vs, reuse=reuse, npe=npe,
+                              input_block_bytes=input_block_bytes)
 
         testbench.o_DUT_INPUT(dut.i_INPUT())
         testbench.o_DUT_RESET(dut.i_RESET())

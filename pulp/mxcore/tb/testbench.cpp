@@ -9,7 +9,6 @@
 #include <array>
 #include <cctype>
 #include <cmath>
-#include <cstring>
 #include <deque>
 #include <fstream>
 #include <iomanip>
@@ -28,22 +27,28 @@ public:
           memory_event(this, memory_step), monitor_event(this, monitor), tail_event(this, tail_done),
           wave_clock_event(this, clock_wave), wave_reset(*this, "timing/reset", 1, true, 1),
           wave_clk(*this, "timing/clk", 1, true, 1) {
-        input_file = get_js_config()->get_child_str("input_file");
-        input_format = get_js_config()->get_child_str("input_format");
-        output_format = get_js_config()->get_child_str("output_format");
         output_file = get_js_config()->get_child_str("output_file");
-        golden_file = get_js_config()->get_child_str("golden_file");
-        preload = get_js_config()->get_child_int("preload");
-        standalone = get_js_config()->get_child_int("standalone");
-        standalone_input_bits = get_js_config()->get_child_int("standalone_input_bits");
+        VS = get_js_config()->get_child_int("vector_size");
+        Reuse = get_js_config()->get_child_int("reuse");
+        NPE = get_js_config()->get_child_int("npe");
         no_stalls = get_js_config()->get_child_int("no_stalls");
         stall_probability = get_js_config()->get("stall_probability")->get_double();
         const int seed = get_js_config()->get_child_int("stall_seed");
         if (!std::isfinite(stall_probability) || stall_probability < 0 || stall_probability > 1 || seed < 0)
             throw std::invalid_argument("Invalid MXCore memory stall probability/seed");
         stall_seed = unsigned(seed);
+        if (auto *block = get_js_config()->get("input_block_bytes")) {
+            input_block_bytes = block->get_int();
+        }
+        if (!mxcore::valid_input_block_bytes(input_block_bytes)) {
+            throw std::invalid_argument("MXCore input_block_bytes must be a power of two in [2,1024]");
+        }
         load_grants(get_js_config()->get_child_str("grant_file"));
-        this->configure_job(get_js_config());
+        auto *entries = get_js_config()->get("jobs");
+        if (!entries || !entries->get_size()) {
+            single_job = configure_job(get_js_config());
+            memory.resize(single_job.memory_bytes);
+        }
 
         memory_port.set_req_meth(access);
         completion.set_sync_meth(completed);
@@ -60,20 +65,16 @@ public:
     void reset(bool active) override {
         reset_active = active;
         if (active) {
-            if (timer.is_enqueued()) timer.cancel();
-            if (watchdog.is_enqueued()) watchdog.cancel();
-            if (monitor_event.is_enqueued()) monitor_event.cancel();
-            if (tail_event.is_enqueued()) tail_event.cancel();
-            if (wave_clock_event.is_enqueued()) wave_clock_event.cancel();
+            cancel_control_events();
             wave_clk.set(1);
             phase = Phase::RESET;
             register_index = 0;
-            acquire_reads = 0;
             completion_seen = false;
             compute_seen = false;
             compute_level = completion_level = false;
-            reset_release_cycle = trigger_issue_cycle = trigger_accept_cycle = trigger_return_cycle = -1;
-            compute_raised_cycle = completion_raised_cycle = compute_sample_cycle = completion_sample_cycle = -1;
+            trigger_issue_cycle = trigger_return_cycle = -1;
+            compute_raised_cycle = completion_raised_cycle = -1;
+            single_job.timing = {};
             // An asynchronous target still owns its request until response.
             discard_mmio = mmio_state == MmioState::PENDING;
             if (!discard_mmio) mmio_state = MmioState::IDLE;
@@ -83,6 +84,7 @@ public:
             if (dut_reset.is_bound()) dut_reset.sync(true);
             wave_reset.set(1);
         } else {
+            sim_start_ps = time.get_time();
             // Display the fixed TB clock with rising edges on GVSOC cycle boundaries.
             // This observer never drives the DUT and runs only when its VCD is selected.
             if (wave_clk.reg_event.get_event_active())
@@ -100,7 +102,8 @@ private:
     };
     enum class MmioState { IDLE, PENDING, RETURNED };
 
-    unsigned M, K, N, VS, NPE, Reuse;
+    unsigned VS, NPE, Reuse;
+    unsigned input_block_bytes = mxcore::DefaultInputBlockBytes;
     static constexpr unsigned Bandwidth = mxcore::tb::BeatBytes;
     static constexpr unsigned ABase = 0;
     static constexpr int64_t TimeoutCycles = 1000000;
@@ -125,21 +128,16 @@ private:
     vp::IoReq mmio_request{0, nullptr, 4, false};
     int64_t mmio_issued_at = 0;
     unsigned register_index = 0;
-    unsigned acquire_reads = 0;
     bool reset_active = true;
     bool discard_mmio = false;
     bool completion_seen = false;
     bool compute_seen = false;
     bool compute_level = false;
     bool completion_level = false;
-    int64_t reset_release_cycle = -1;
     int64_t trigger_issue_cycle = -1;
-    int64_t trigger_accept_cycle = -1;
     int64_t trigger_return_cycle = -1;
     int64_t compute_raised_cycle = -1;
     int64_t completion_raised_cycle = -1;
-    int64_t compute_sample_cycle = -1;
-    int64_t completion_sample_cycle = -1;
     bool no_stalls = true;
     double stall_probability = 0.1;
     unsigned stall_seed = 1;
@@ -158,96 +156,95 @@ private:
     };
     std::deque<MemoryRequest> memory_requests;
     std::deque<MemoryResponse> memory_responses;
-    bool preload = false;
-    bool standalone = false;
-    bool repack_streams = false;
-    unsigned standalone_input_bits = 32;
-    unsigned c_input_bytes = 0;
-    std::array<uint32_t, 16> registers{};
-    std::vector<uint8_t> memory;
-    unsigned b_base, scale_a_base, scale_b_base, result_base;
-    unsigned result_bits, result_bytes, scale_base, scale_bytes;
-    std::string input_file, input_format, output_format;
-    std::string output_file, golden_file;
-    std::vector<uint8_t> golden_output;
+    int64_t sim_start_ps = 0;
 
-    void configure_job(js::Config *config) {
-        input_file = config->get_child_str("input_file");
-        golden_file = config->get_child_str("golden_file");
-        input_format = config->get_child_str("input_format");
-        output_format = config->get_child_str("output_format");
-        preload = config->get_child_int("preload");
-        standalone = config->get_child_int("standalone");
-        standalone_input_bits = config->get_child_int("standalone_input_bits");
-        M = config->get_child_int("m");
-        K = config->get_child_int("k");
-        N = config->get_child_int("n");
-        VS = config->get_child_int("vector_size");
-        Reuse = config->get_child_int("reuse");
-        NPE = config->get_child_int("npe");
-        if (M > 1024 || K > 4095 || N > 1024)
-            throw std::invalid_argument("M/K/N cannot be encoded in the 10/12/10-bit register fields");
-        const unsigned input_bits = config->get_child_int("input_bits");
-        const unsigned input_block = config->get_child_int("input_block_size");
-        const uint32_t input_control = config->get_child_int("input_control");
-        const uint32_t output_control = config->get_child_int("output_control");
-        const unsigned elements_per_dotp = VS * 8 / input_bits;
-        const unsigned a_row_tiles = M / Reuse;
-        const unsigned b_col_tiles = N / NPE;
-        const unsigned inner_tiles = K / VS;
-        const unsigned inner_blocks = (K + input_block - 1) / input_block;
-        const unsigned compute_chunks = K / elements_per_dotp;
-        const unsigned sa_vec_per_block = std::min(32u / VS, compute_chunks);
-        result_bits = config->get_child_int("result_bits");
-        repack_streams = mxcore::needs_repacking(VS, NPE, Reuse, Bandwidth, M, K, N, input_bits,
-            result_bits, preload, standalone, standalone_input_bits);
-        b_base = standalone ? ABase : ABase + M * K * input_bits / 8;
-        scale_a_base = standalone ? ABase : b_base + K * N * input_bits / 8;
-        scale_b_base = standalone ? ABase : scale_a_base + M * inner_blocks;
-        result_base = standalone ? ABase : scale_b_base + N * inner_blocks;
-        scale_bytes = result_bits <= 8 ? M * (N / NPE) * ((NPE + 31) / 32) : 0;
-        result_bytes = M * N * result_bits / 8;
-        c_input_bytes = standalone ? M * N * standalone_input_bits / 8 : preload ? M * N * 4 : 0;
-        scale_base = result_base + ((preload || standalone) ? c_input_bytes : result_bytes);
-        repack_streams = repack_streams ||
-            ((ABase | b_base | scale_a_base | scale_b_base | result_base | scale_base) & 3);
-        memory.resize(std::max(scale_base + scale_bytes, result_base + result_bytes) + Bandwidth);
+    struct JobTiming {
+        int64_t trigger_ps = -1;
+        int64_t compute_ps = -1;
+        int64_t output_ps = -1;
+    };
 
-        registers = {ABase, b_base, scale_a_base, scale_b_base, result_base, result_base, scale_base,
-                     ((N & 1023u) << 22) | (K << 10) | (M & 1023u),
-                     input_control | (19u << 3) | output_control | (uint32_t(preload) << 26) |
-                         (uint32_t(standalone) << 27) |
-                         (uint32_t(standalone && standalone_input_bits == 16) << 28),
-                     ((sa_vec_per_block & 63u) << 23) | ((inner_blocks & 127u) << 16) |
-                         ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u),
-                     Reuse * VS * input_bits, NPE * VS * input_bits,
-                     Reuse * NPE * (standalone ? standalone_input_bits : 32),
-                     Reuse * NPE * result_bits, Reuse * ((NPE + 31) / 32) * 8, Reuse * compute_chunks};
-    }
-
+    // Software-side description: MMIO words, external memory layout and golden data.
     struct Job {
-        unsigned m, k, n, z, sz, z_bytes, sz_bytes, bits, c_bits;
-        bool preload, standalone, repacked;
-        std::string input, output, memory_file, golden_file;
-        std::array<uint32_t, 16> regs;
+        unsigned m, k, n, standalone_input_bits;
+        bool preload, standalone;
+        std::string input_format, output_format, input_file, golden_file;
+        std::array<uint32_t, 16> registers;
+        unsigned result_base, scale_base, result_bytes, scale_bytes, result_bits;
+        unsigned required_input_bytes, memory_bytes;
         std::vector<uint8_t> golden;
         uint32_t trigger = 0;
-        int64_t compute_cycle = -1, output_cycle = -1;
+        JobTiming timing;
     };
+    std::vector<uint8_t> memory;
+    std::string output_file;
+    Job single_job{};
     std::vector<Job> jobs;
     bool sequence_mode = false;
     size_t submit_index = 0, compute_completions = 0, output_completions = 0;
     uint64_t full_queue_polls = 0;
 
-    void select_job(size_t index) {
-        const auto &j = jobs.at(index);
-        M = j.m; K = j.k; N = j.n;
-        result_base = j.z; scale_base = j.sz;
-        result_bytes = j.z_bytes; scale_bytes = j.sz_bytes; result_bits = j.bits;
-        preload = j.preload; standalone = j.standalone; standalone_input_bits = j.c_bits;
-        repack_streams = j.repacked; input_format = j.input; output_format = j.output;
-        input_file = j.memory_file; golden_file = j.golden_file;
-        registers = j.regs; golden_output = j.golden;
+    Job &submitting_job() {
+        return sequence_mode ? jobs.at(submit_index) : single_job;
+    }
+
+    Job configure_job(js::Config *config) const {
+        Job job{};
+        job.input_file = config->get_child_str("input_file");
+        job.golden_file = config->get_child_str("golden_file");
+        job.input_format = config->get_child_str("input_format");
+        job.output_format = config->get_child_str("output_format");
+        job.preload = config->get_child_int("preload");
+        job.standalone = config->get_child_int("standalone");
+        job.standalone_input_bits = config->get_child_int("standalone_input_bits");
+        job.m = config->get_child_int("m");
+        job.k = config->get_child_int("k");
+        job.n = config->get_child_int("n");
+        // A zero M or N field encodes 1024 on the DUT. Use actual dimensions
+        // here so memory sizing and the programmed job agree.
+        if (!job.m || job.m > 1024 || (!job.standalone && !job.k) || job.k > 4095 || !job.n || job.n > 1024)
+            throw std::invalid_argument("MXCore requires M/N in [1,1024] and GEMM K in [1,4095]");
+        const unsigned input_bits = config->get_child_int("input_bits");
+        const unsigned block_bytes = job.standalone ? mxcore::DefaultInputBlockBytes : input_block_bytes;
+        const unsigned input_block_elements = block_bytes * 8 / input_bits;
+        const uint32_t input_control = config->get_child_int("input_control");
+        const uint32_t output_control = config->get_child_int("output_control");
+        const unsigned elements_per_dotp = VS * 8 / input_bits;
+        const unsigned a_row_tiles = job.m / Reuse;
+        const unsigned b_col_tiles = job.n / NPE;
+        const unsigned inner_tiles = job.k / VS;
+        const unsigned inner_blocks = (job.k + input_block_elements - 1) / input_block_elements;
+        const unsigned compute_chunks = job.k / elements_per_dotp;
+        const unsigned sa_vec_per_block = std::min(block_bytes / VS, compute_chunks);
+        const unsigned output_groups_per_row = (NPE + 31) / 32;
+
+        const unsigned b_base = job.standalone ? ABase : ABase + job.m * job.k * input_bits / 8;
+        const unsigned scale_a_base = job.standalone ? ABase : b_base + job.k * job.n * input_bits / 8;
+        const unsigned scale_b_base = job.standalone ? ABase : scale_a_base + job.m * inner_blocks;
+        job.result_base = job.standalone ? ABase : scale_b_base + job.n * inner_blocks;
+        job.result_bits = config->get_child_int("result_bits");
+        job.scale_bytes = job.result_bits <= 8 ? job.m * b_col_tiles * output_groups_per_row : 0;
+        job.result_bytes = job.m * job.n * job.result_bits / 8;
+        const unsigned c_input_bytes = job.standalone ? job.m * job.n * job.standalone_input_bits / 8
+                                     : job.preload ? job.m * job.n * 4 : 0;
+        job.required_input_bytes = job.result_base + c_input_bytes;
+        job.scale_base = job.result_base + (job.preload || job.standalone ? c_input_bytes : job.result_bytes);
+        job.memory_bytes = std::max(job.scale_base + job.scale_bytes, job.result_base + job.result_bytes) +
+                           Bandwidth;
+
+        job.registers = {ABase, b_base, scale_a_base, scale_b_base,
+                         job.result_base, job.result_base, job.scale_base,
+                         ((job.n & 1023u) << 22) | (job.k << 10) | (job.m & 1023u),
+                         input_control | (19u << 3) | output_control | (uint32_t(job.preload) << 26) |
+                             (uint32_t(job.standalone) << 27) |
+                             (uint32_t(job.standalone && job.standalone_input_bits == 16) << 28),
+                         ((sa_vec_per_block & 63u) << 23) | ((inner_blocks & 127u) << 16) |
+                             ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u),
+                         Reuse * VS * input_bits, NPE * VS * input_bits,
+                         Reuse * NPE * (job.standalone ? job.standalone_input_bits : 32),
+                         Reuse * NPE * job.result_bits, Reuse * output_groups_per_row * 8,
+                         Reuse * compute_chunks};
+        return job;
     }
 
     void load_jobs(js::Config *entries) {
@@ -255,27 +252,24 @@ private:
         jobs.clear();
         std::vector<uint8_t> all_memory;
         for (auto *entry : entries->get_elems()) {
-            configure_job(entry);
-            std::fill(memory.begin(), memory.end(), 0);
-            load_input(); load_golden();
+            Job job = configure_job(entry);
             const size_t base = (all_memory.size() + 63) & ~size_t(63);
-            if (base + memory.size() > 512 * 1024 * 1024)
+            if (base + job.memory_bytes > 512 * 1024 * 1024)
                 throw std::invalid_argument("Job list exceeds the TB's 512 MiB memory limit");
-            Job j{};
-            j.m=M; j.k=K; j.n=N; j.z=base+result_base; j.sz=base+scale_base;
-            j.z_bytes=result_bytes; j.sz_bytes=scale_bytes; j.bits=result_bits; j.c_bits=standalone_input_bits;
-            j.preload=preload; j.standalone=standalone; j.repacked=repack_streams;
-            j.input=input_format; j.output=output_format; j.memory_file=input_file; j.golden_file=golden_file;
-            j.regs=registers; j.golden=golden_output; j.trigger=entry->get_child_int("trigger_value");
-            for (unsigned i=0;i<7;++i) j.regs[i]+=uint32_t(base);
-            all_memory.resize(base+memory.size());
-            std::copy(memory.begin(),memory.end(),all_memory.begin()+base);
-            jobs.push_back(std::move(j));
+            memory.assign(job.memory_bytes, 0);
+            load_input(job);
+            load_golden(job);
+            job.trigger = entry->get_child_int("trigger_value");
+            for (unsigned i = 0; i < 7; ++i) job.registers[i] += uint32_t(base);
+            job.result_base += base;
+            job.scale_base += base;
+            all_memory.resize(base + memory.size());
+            std::copy(memory.begin(), memory.end(), all_memory.begin() + base);
+            jobs.push_back(std::move(job));
         }
-        memory=std::move(all_memory);
-        submit_index=compute_completions=output_completions=0;
-        full_queue_polls=0;
-        select_job(0);
+        memory = std::move(all_memory);
+        submit_index = compute_completions = output_completions = 0;
+        full_queue_polls = 0;
     }
 
     bool next_memory_token(std::istream &input, std::string &token,
@@ -348,12 +342,11 @@ private:
         return value;
     }
 
-    void load_input() {
+    void load_input(const Job &job) {
+        const auto &input_file = job.input_file;
         std::ifstream input(input_file);
         if (!input) throw std::runtime_error("Cannot open hex memory file: " + input_file);
-        const uint64_t required_bytes = uint64_t(result_base) +
-                                        ((preload || standalone) ? c_input_bytes : 0);
-        std::vector<bool> loaded((required_bytes + 3) / 4, false);
+        std::vector<bool> loaded((job.required_input_bytes + 3) / 4, false);
         uint64_t word_address = ABase / 4;
         unsigned line = 1, token_line = 1;
         std::string token;
@@ -382,10 +375,12 @@ private:
         }
     }
 
-    void load_golden() {
+    void load_golden(Job &job) {
+        const auto &golden_file = job.golden_file;
+        auto &golden_output = job.golden;
         std::ifstream input(golden_file);
         if (!input) throw std::runtime_error("Cannot open golden result file: " + golden_file);
-        const size_t expected_bytes = size_t(result_bytes) + scale_bytes;
+        const size_t expected_bytes = size_t(job.result_bytes) + job.scale_bytes;
         const size_t expected_words = (expected_bytes + 3) / 4;
         golden_output.clear();
         golden_output.reserve(expected_bytes);
@@ -409,7 +404,8 @@ private:
                                      " 32-bit words, got " + std::to_string(words));
     }
 
-    size_t compare_region(const char *name, unsigned base, size_t golden_offset,
+    size_t compare_region(const std::vector<uint8_t> &golden_output, const char *name,
+                          unsigned base, size_t golden_offset,
                           size_t count, unsigned bits, unsigned &reported,
                           std::string &first_mismatch) const {
         size_t matched = 0;
@@ -452,15 +448,17 @@ private:
         std::cout << summary.str() << '\n';
     }
 
-    bool check_output() const {
-        const size_t values = size_t(M) * N;
+    bool check_output(const Job &job) const {
+        const size_t values = size_t(job.m) * job.n;
         unsigned reported = 0;
         std::string first_mismatch;
-        const size_t z_matched = compare_region("Z", result_base, 0, values, result_bits, reported, first_mismatch);
-        const size_t sz_matched = compare_region("SZ", scale_base, result_bytes, scale_bytes, 8, reported, first_mismatch);
+        const size_t z_matched = compare_region(job.golden, "Z", job.result_base, 0, values,
+                                                job.result_bits, reported, first_mismatch);
+        const size_t sz_matched = compare_region(job.golden, "SZ", job.scale_base, job.result_bytes,
+                                                 job.scale_bytes, 8, reported, first_mismatch);
         print_accuracy("Golden accuracy — Z (%)", z_matched, values);
-        print_accuracy("Golden accuracy — SZ (%)", sz_matched, scale_bytes);
-        const bool passed = z_matched == values && sz_matched == scale_bytes;
+        print_accuracy("Golden accuracy — SZ (%)", sz_matched, job.scale_bytes);
+        const bool passed = z_matched == values && sz_matched == job.scale_bytes;
         std::cout << "[TB] Golden check (PASS/FAIL): " << (passed ? "PASS" : "FAIL") << '\n'
                   << "[TB] Notes / first mismatch: " << (passed ? "none" : first_mismatch) << '\n';
         return passed;
@@ -520,7 +518,7 @@ private:
         const auto status = mmio.req(&mmio_request);
         if (phase == Phase::TRIGGER &&
             (status == vp::IO_REQ_OK || status == vp::IO_REQ_PENDING)) {
-            trigger_accept_cycle = mmio_issued_at;
+            submitting_job().timing.trigger_ps = time.get_time();
         }
         if (status == vp::IO_REQ_OK) {
             handle_mmio_response(&mmio_request);
@@ -565,7 +563,7 @@ private:
             return;
         }
         if (!self.discard_mmio && self.phase == Phase::TRIGGER)
-            self.trigger_accept_cycle = self.clock.get_cycles();
+            self.submitting_job().timing.trigger_ps = self.time.get_time();
         // The target retains the request; wait for response without resubmitting.
     }
 
@@ -591,10 +589,10 @@ private:
             else if (sequence_mode && readback == uint32_t(-1)) ++full_queue_polls;
             break;
         case Phase::PROGRAM:
-            if (++register_index == registers.size()) phase = Phase::TRIGGER;
+            if (++register_index == submitting_job().registers.size()) phase = Phase::TRIGGER;
             break;
         case Phase::TRIGGER:
-            if (trigger_accept_cycle < 0)
+            if (submitting_job().timing.trigger_ps < 0)
                 throw std::logic_error("MXCore trigger response arrived without acceptance");
             phase = Phase::TRIGGER_RETURN;
             timer.enqueue(1); // PERIPH_WRITE's final termination edge.
@@ -640,12 +638,14 @@ private:
             if (self.phase == Phase::RESET) {
                 if (!self.dut_reset.is_bound())
                     throw std::logic_error("MXCore testbench DUT reset is not connected");
-                self.reset_release_cycle = self.clock.get_cycles();
                 self.dut_reset.sync(false);
                 self.wave_reset.set(0);
                 auto *entries = self.get_js_config()->get("jobs");
                 if (entries && entries->get_size()) self.load_jobs(entries);
-                else { self.load_input(); self.load_golden(); }
+                else {
+                    self.load_input(self.single_job);
+                    self.load_golden(self.single_job);
+                }
                 self.phase = Phase::START;
                 self.timer.enqueue(0);
                 return;
@@ -658,13 +658,16 @@ private:
             if (self.mmio_state == MmioState::PENDING) return;
 
             switch (self.phase) {
-            case Phase::START:
-                std::cout << "[TB] CONFIG M=" << self.M << " K=" << self.K << " N=" << self.N
+            case Phase::START: {
+                const auto &job = self.submitting_job();
+                std::cout << "[TB] CONFIG M=" << job.m << " K=" << job.k << " N=" << job.n
                           << " VS=" << self.VS << " NPE=" << self.NPE << " REUSE=" << self.Reuse
-                          << " input=" << self.input_format << " output=" << self.output_format
-                          << " preload=" << self.preload << " standalone=" << self.standalone;
-                if (self.standalone) {
-                    std::cout << " standalone_input=" << (self.standalone_input_bits == 16 ? "bf16" : "fp32");
+                          << " input=" << job.input_format << " output=" << job.output_format
+                          << " preload=" << job.preload << " standalone=" << job.standalone;
+                if (job.standalone) {
+                    std::cout << " standalone_input=" << (job.standalone_input_bits == 16 ? "bf16" : "fp32");
+                } else if (self.input_block_bytes != mxcore::DefaultInputBlockBytes) {
+                    std::cout << " input_block_bytes=" << self.input_block_bytes;
                 }
                 std::cout << " no_stalls=" << self.no_stalls << '\n';
                 self.phase = Phase::SOFT_CLEAR;
@@ -672,16 +675,16 @@ private:
                 // then the slave samples req at the following rising edge.
                 self.timer.enqueue(2);
                 break;
+            }
             case Phase::SOFT_CLEAR:
                 self.peripheral(0x14, true, 0);
                 break;
             case Phase::ACQUIRE:
-                ++self.acquire_reads;
                 self.peripheral(0x04, false);
                 break;
             case Phase::PROGRAM:
                 self.peripheral(0x20 + self.register_index * 4, true,
-                                self.registers[self.register_index]);
+                                self.submitting_job().registers[self.register_index]);
                 break;
             case Phase::TRIGGER:
                 self.trigger_issue_cycle = self.clock.get_cycles();
@@ -689,14 +692,12 @@ private:
                 self.watchdog.enqueue(TimeoutCycles);
                 if (!self.sequence_mode) self.monitor_event.enqueue(1);
                 if (self.sequence_mode) std::cout << "[JOB " << self.submit_index << "] TRIGGER " << self.trigger_issue_cycle << '\n';
-                self.peripheral(0x00, true, self.sequence_mode ? self.jobs[self.submit_index].trigger : 0);
+                self.peripheral(0x00, true, self.submitting_job().trigger);
                 break;
             case Phase::TRIGGER_RETURN:
                 self.trigger_return_cycle = self.clock.get_cycles();
                 if (self.sequence_mode && ++self.submit_index < self.jobs.size()) {
-                    self.select_job(self.submit_index);
                     self.register_index = 0;
-                    self.trigger_accept_cycle = -1;
                     self.phase = Phase::ACQUIRE;
                     self.timer.enqueue(1);
                 } else {
@@ -731,13 +732,18 @@ private:
         }
     }
 
-    void fail(const std::string &message) {
-        std::cerr << "[TB] " << message << '\n';
+    void cancel_control_events() {
+        // The memory responder must still service transactions retained across reset.
         if (timer.is_enqueued()) timer.cancel();
         if (watchdog.is_enqueued()) watchdog.cancel();
         if (monitor_event.is_enqueued()) monitor_event.cancel();
         if (tail_event.is_enqueued()) tail_event.cancel();
         if (wave_clock_event.is_enqueued()) wave_clock_event.cancel();
+    }
+
+    void fail(const std::string &message) {
+        std::cerr << "[TB] " << message << '\n';
+        cancel_control_events();
         phase = Phase::DONE;
         time.get_engine()->quit(1);
     }
@@ -751,7 +757,10 @@ private:
         auto &self = *static_cast<MXCoreTestbench *>(block);
         mxcore::tb::MemoryBeat beat;
         beat.address = request->get_addr();
-        beat.byte_addressed = self.sequence_mode || self.repack_streams;
+        auto *transfer = static_cast<mxcore::TcdmRequest *>(request);
+        // The job-list memory image is byte-addressed. Single-job memory also
+        // accepts the RTL word-address convention advertised by the request.
+        beat.byte_addressed = self.sequence_mode || transfer->is_byte_addressed();
         const uint64_t size = request->get_size();
         if (!size || size > Bandwidth || !request->get_data()) return vp::IO_REQ_INVALID;
         beat.size = unsigned(size);
@@ -760,7 +769,7 @@ private:
             return vp::IO_REQ_INVALID;
         if (beat.write) std::copy_n(request->get_data(), beat.size, beat.data.begin());
         self.memory_requests.push_back({request, std::move(beat)});
-        static_cast<mxcore::TcdmRequest *>(request)->set_withdraw_callback(withdraw_memory_request, &self);
+        transfer->set_withdraw_callback(withdraw_memory_request, &self);
         if (!self.memory_event.is_enqueued()) self.memory_event.enqueue(0);
         // Bank acceptance happens in memory_step, after the issuing callback.
         // Retain the original request and later deliver grant, then response.
@@ -815,11 +824,11 @@ private:
         if (!self.memory_requests.empty() || !self.memory_responses.empty()) self.memory_event.enqueue(1);
     }
 
-    void save_output() const {
+    void save_output(const Job &job) const {
         std::ofstream output(output_file, std::ios::binary);
         if (!output) throw std::runtime_error("Cannot create testbench output file");
-        output.write(reinterpret_cast<const char *>(memory.data() + result_base), result_bytes);
-        output.write(reinterpret_cast<const char *>(memory.data() + scale_base), scale_bytes);
+        output.write(reinterpret_cast<const char *>(memory.data() + job.result_base), job.result_bytes);
+        output.write(reinterpret_cast<const char *>(memory.data() + job.scale_base), job.scale_bytes);
         if (!output) throw std::runtime_error("Cannot write testbench output file");
         std::cout << "[TB] OUTPUT file=" << output_file << '\n';
     }
@@ -835,9 +844,12 @@ private:
         if (self.sequence_mode) {
             if (self.compute_completions >= self.jobs.size()) { self.fail("Duplicate compute event"); return; }
             const size_t index = self.compute_completions++;
-            self.jobs[index].compute_cycle = self.clock.get_cycles();
+            self.jobs[index].timing.compute_ps = self.time.get_time();
             std::cout << "[JOB " << index << "] COMPUTE " << self.clock.get_cycles() << '\n';
-        } else if (self.compute_raised_cycle < 0) self.compute_raised_cycle = self.clock.get_cycles();
+        } else if (self.compute_raised_cycle < 0) {
+            self.compute_raised_cycle = self.clock.get_cycles();
+            self.single_job.timing.compute_ps = self.time.get_time();
+        }
     }
 
     static void completed(vp::Block *block, bool value) {
@@ -852,18 +864,20 @@ private:
             try {
                 if (self.output_completions >= self.jobs.size()) throw std::logic_error("Duplicate output event");
                 const size_t index = self.output_completions;
-                if (self.jobs[index].compute_cycle < 0) throw std::logic_error("Output before its compute event");
-                self.jobs[index].output_cycle = self.clock.get_cycles();
+                auto &job = self.jobs[index];
+                if (job.timing.compute_ps < 0) throw std::logic_error("Output before its compute event");
+                job.timing.output_ps = self.time.get_time();
                 std::cout << "[JOB " << index << "] OUTPUT " << self.clock.get_cycles() << '\n';
-                self.select_job(index);
-                if (!self.check_output()) throw std::logic_error("Job output differs from golden");
-                self.select_job(std::min(self.submit_index, self.jobs.size()-1));
+                if (!self.check_output(job)) throw std::logic_error("Job output differs from golden");
                 if (++self.output_completions == self.jobs.size()) {
                     self.phase = Phase::VERIFY_FINISHED;
                     self.timer.enqueue(3);
                 }
             } catch (const std::exception &error) { self.fail(error.what()); }
-        } else if (self.completion_raised_cycle < 0) self.completion_raised_cycle = self.clock.get_cycles();
+        } else if (self.completion_raised_cycle < 0) {
+            self.completion_raised_cycle = self.clock.get_cycles();
+            self.single_job.timing.output_ps = self.time.get_time();
+        }
     }
 
     static void monitor(vp::Block *block, vp::ClockEvent *) {
@@ -875,11 +889,9 @@ private:
             // Assertion timestamps keep callback ordering from losing a pulse.
             if (!self.compute_seen && self.compute_raised_cycle >= 0 && now > self.compute_raised_cycle) {
                 self.compute_seen = true;
-                self.compute_sample_cycle = now;
             }
             if (!self.completion_seen && self.completion_raised_cycle >= 0 && now > self.completion_raised_cycle) {
                 self.completion_seen = true;
-                self.completion_sample_cycle = now;
                 if (self.phase == Phase::WAIT_COMPLETION) self.begin_finish();
             }
             if (!self.completion_seen) self.monitor_event.enqueue(1);
@@ -909,22 +921,40 @@ private:
         }
     }
 
+    static void print_job_timing(const std::string &label, const JobTiming &timing) {
+        std::ostringstream summary;
+        summary << std::fixed << std::setprecision(3) << label << " Timing"
+                << " trigger_to_compute_ns=" << (timing.compute_ps - timing.trigger_ps) / 1000.0
+                << " compute_to_output_ns=" << (timing.output_ps - timing.compute_ps) / 1000.0
+                << " trigger_to_output_ns=" << (timing.output_ps - timing.trigger_ps) / 1000.0;
+        std::cout << summary.str() << '\n';
+    }
+
     void finish_run() {
-        if (timer.is_enqueued()) timer.cancel();
-        if (watchdog.is_enqueued()) watchdog.cancel();
-        if (monitor_event.is_enqueued()) monitor_event.cancel();
-        if (tail_event.is_enqueued()) tail_event.cancel();
-        if (wave_clock_event.is_enqueued()) wave_clock_event.cancel();
+        cancel_control_events();
         phase = Phase::DONE;
+        bool passed = true;
         if (sequence_mode) {
             if (compute_completions != jobs.size() || output_completions != jobs.size())
                 throw std::logic_error("Lost job completion event");
             std::cout << "[JOBS] PASS " << jobs.size() << " jobs\n";
-            time.get_engine()->quit(0);
         } else {
-            save_output();
-            time.get_engine()->quit(check_output() ? 0 : 1);
+            save_output(single_job);
+            passed = check_output(single_job);
         }
+
+        std::ostringstream summary;
+        summary << std::fixed << std::setprecision(3)
+                << "[TB] Timing total_sim_ns=" << (time.get_time() - sim_start_ps) / 1000.0;
+        std::cout << summary.str() << '\n';
+        if (sequence_mode) {
+            for (size_t i = 0; i < jobs.size(); ++i) {
+                print_job_timing("[JOB " + std::to_string(i) + "]", jobs[i].timing);
+            }
+        } else {
+            print_job_timing("[TB]", single_job.timing);
+        }
+        time.get_engine()->quit(passed ? 0 : 1);
     }
 };
 

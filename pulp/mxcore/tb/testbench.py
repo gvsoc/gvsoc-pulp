@@ -3,6 +3,7 @@ import math
 import json
 import gvsoc.systree
 from gvrun.parameter import TargetParameter
+from pulp.mxcore.mxcore import DEFAULT_INPUT_BLOCK_BYTES
 
 
 class Testbench(gvsoc.systree.Component):
@@ -10,11 +11,11 @@ class Testbench(gvsoc.systree.Component):
 
     A list (or {"jobs": [...]}) contains memory_file, golden_file, m, k, n
     and optional input/output/preload/standalone/standalone_input per job.
-    Paths are relative to the JSON file. VS/NPE/REUSE remain shared hardware
-    parameters. Each job gets separate memory and is checked on its output IRQ.
+    Paths are relative to the JSON file. VS/NPE/REUSE and input block size
+    are shared across jobs. Each job gets separate memory and is checked on its output IRQ.
     """
 
-    def __init__(self, parent, name, m, k, n, vs, reuse, npe):
+    def __init__(self, parent, name, m, k, n, vs, reuse, npe, input_block_bytes=DEFAULT_INPUT_BLOCK_BYTES):
         super().__init__(parent, name)
 
         self.add_sources(['pulp/mxcore/tb/testbench.cpp'])
@@ -71,7 +72,8 @@ class Testbench(gvsoc.systree.Component):
                                  standalone_input_bits=16 if standalone_input == 'bf16' else 32,
                                  no_stalls=no_stalls, stall_probability=stall_probability, stall_seed=stall_seed,
                                  grant_file=str(Path(grant_file).resolve()) if grant_file else '',
-                                 m=m, k=k, n=n, vector_size=vs, reuse=reuse, npe=npe))
+                                 m=m, k=k, n=n, vector_size=vs, reuse=reuse, npe=npe,
+                                 input_block_bytes=input_block_bytes))
 
         jobs_file = TargetParameter(self, name='jobs_file', value='',
                                     description='Optional JSON job list; DUT uses its ordinary MMIO queue').get_value()
@@ -82,9 +84,10 @@ class Testbench(gvsoc.systree.Component):
             entries = content.get('jobs') if isinstance(content, dict) else content
             if not isinstance(entries, list) or not 1 <= len(entries) <= 1024:
                 raise ValueError('jobs_file must contain 1..1024 jobs')
+            hardware = [('vs', vs), ('npe', npe), ('reuse', reuse), ('input_block_bytes', input_block_bytes)]
             for entry in entries:
-                if any(entry.get(key, value) != value for key, value in [('vs', vs), ('npe', npe), ('reuse', reuse)]):
-                    raise ValueError('VS/NPE/REUSE are hardware parameters shared by all jobs')
+                if any(entry.get(key, value) != value for key, value in hardware):
+                    raise ValueError('VS/NPE/REUSE and input block size are shared by all jobs')
                 def data_file(key):
                     value = Path(entry[key]).expanduser()
                     return str((value if value.is_absolute() else path.parent / value).resolve())
@@ -108,9 +111,9 @@ class Testbench(gvsoc.systree.Component):
     @staticmethod
     def get_format_config(input_format: str, output_format: str) -> dict:
         inputs = {
-            'fp8': (3 << 9, 8, 32),
-            'e4m3': (5 << 9, 8, 32),
-            'fp4': (8 << 9, 4, 64),
+            'fp8': (3 << 9, 8),
+            'e4m3': (5 << 9, 8),
+            'fp4': (8 << 9, 4),
         }
 
         outputs = {
@@ -124,10 +127,10 @@ class Testbench(gvsoc.systree.Component):
         if output_format not in outputs:
             raise ValueError(f'MXCore unsupported output format: {output_format}')
         
-        input_control, input_bits, input_block_size = inputs.get(input_format, (15 << 9, 8, 32))
+        input_control, input_bits = inputs.get(input_format, (15 << 9, 8))
         output_control, result_bits = outputs[output_format]
 
-        return dict(input_control=input_control, input_bits=input_bits, input_block_size=input_block_size,
+        return dict(input_control=input_control, input_bits=input_bits,
                     output_control=output_control, result_bits=result_bits)
 
     def o_DUT_INPUT(self, itf: gvsoc.systree.SlaveItf):

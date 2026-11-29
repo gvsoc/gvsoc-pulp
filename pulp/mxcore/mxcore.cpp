@@ -211,8 +211,9 @@ struct HciFifo {
 // and deliver its ordinary response; it clears the callback before grant.
 TcdmRequest::TcdmRequest() : vp::IoReq(0, nullptr, 0, false) {}
 
-void TcdmRequest::prepare() {
+void TcdmRequest::prepare(bool byte_addressed) {
     vp::IoReq::prepare();
+    this->byte_addressed = byte_addressed;
     set_withdraw_callback(nullptr, nullptr);
 }
 
@@ -223,6 +224,35 @@ bool TcdmRequest::try_withdraw(bool after_clock_edge) {
     }
     set_withdraw_callback(nullptr, nullptr);
     return true;
+}
+
+// Keep the RTL lane arrays where they support the job layout.
+static bool needs_repacking(unsigned vs, unsigned npe, unsigned reuse, unsigned bandwidth,
+                            unsigned m, unsigned k, unsigned n, unsigned input_bits,
+                            unsigned input_block_bytes, unsigned result_bits, bool preload,
+                            bool standalone, unsigned c_bits) {
+    if ((!standalone && input_block_bytes != DefaultInputBlockBytes) ||
+        vs > DefaultInputBlockBytes || npe < 32 || npe > 512 || reuse > 512 || bandwidth < vs ||
+        m == 1024 || n == 1024 || (input_bits == 4 && !standalone && vs != 32)) return true;
+    const uint64_t ar = m / reuse, bc = n / npe;
+    const unsigned block = DefaultInputBlockBytes * 8 / input_bits;
+    const unsigned elements = vs * 8 / input_bits;
+    const unsigned kb = (k + block - 1) / block;
+    const uint64_t sarow = uint64_t(reuse) * kb, samat = uint64_t(m) * kb, sbmat = uint64_t(n) * kb;
+    if (ar > 15 || bc > 31 || k / vs > 127 || kb > 127 || samat % 4 || sbmat % 4) return true;
+    if (uint64_t(m) * n * result_bits / 8 % bandwidth ||
+        ((preload || standalone) && uint64_t(m) * n * c_bits / 8 % bandwidth)) return true;
+    if (preload && npe * 4 < bandwidth) return true;
+    if (result_bits <= 8 && (bandwidth < npe / 32 ||
+        (uint64_t(m) * n / 32 >= bandwidth && uint64_t(m) * n / 32 % bandwidth))) return true;
+    if (standalone) return false;
+    return uint64_t(reuse) * k * input_bits / 8 % bandwidth ||
+        uint64_t(n) * k * input_bits / 8 % bandwidth || (sbmat >= bandwidth && sbmat % bandwidth) ||
+        (reuse > bandwidth && ar != 1) ||
+        (reuse <= bandwidth && sarow % bandwidth && (bc > 1 || samat > bandwidth)) ||
+        (sbmat < bandwidth && uint64_t(kb) * bc * ar != 1) ||
+        (k % block && !(k < block && ar == 1 && bc == 1)) ||
+        uint64_t(k / elements) * reuse > 65535;
 }
 
 // Byte streams for geometries that are not constrained by the RTL lane arrays.
@@ -286,15 +316,15 @@ struct FlexibleResult { uint32_t bits; uint8_t status; };
 
 // All finite products and the FP32 feedback are exact integers in units 2^-512.
 // This covers the complete E8M0 exponent range, including cancellation between
-// differently scaled blocks inside a VS>32 vector, before one FP32 RNE rounding.
+// differently scaled blocks inside one vector, before one FP32 RNE rounding.
 inline FlexibleResult flexible_dotp(const uint8_t *a, const uint8_t *b, unsigned vector_bytes,
+                                    unsigned block_bytes,
                                     const uint8_t *sa, const uint8_t *sb, unsigned sb_stride,
                                     InputFormat format, uint32_t accumulator) {
     using boost::multiprecision::cpp_int;
     constexpr int unit_exponent = -512;
     const bool packed = format == InputFormat::E2M1;
     const unsigned elements = vector_bytes * (packed ? 2 : 1);
-    const unsigned block_size = packed ? 64 : 32;
     std::vector<InputInfo> da(elements), db(elements);
     bool nan_scale = false;
     cpp_int sum = 0;
@@ -303,7 +333,7 @@ inline FlexibleResult flexible_dotp(const uint8_t *a, const uint8_t *b, unsigned
         const unsigned byte = packed ? i / 2 : i;
         da[i] = classify_input(a[byte] >> shift, format);
         db[i] = classify_input(b[byte] >> shift, format);
-        const unsigned group = i / block_size;
+        const unsigned group = byte / block_bytes;
         const uint8_t as = sa[group], bs = sb[group * sb_stride];
         nan_scale |= as == 255 || bs == 255;
         if (da[i].classification != FpClass::Normal && da[i].classification != FpClass::Subnormal) continue;
@@ -475,6 +505,7 @@ class MXCore : public vp::Component {
     bool             input_valid(unsigned stream) const;
     Bytes            input_peek(unsigned stream) const;
     void             input_pop(unsigned stream);
+    unsigned         scale_groups_per_vector() const { return std::max(1u, vs / input_block_bytes); }
 
     void                     init_output_buffers();
     std::deque<Bytes>       &get_output_buffer(unsigned output);
@@ -594,6 +625,7 @@ class MXCore : public vp::Component {
     unsigned vs;
     unsigned npe;
     unsigned reuse;
+    unsigned input_block_bytes = mxcore::DefaultInputBlockBytes;
     unsigned pipe_regs;
     unsigned preload_threshold;
     unsigned num_cores; // CPU cores with completion-event outputs.
@@ -622,7 +654,7 @@ class MXCore : public vp::Component {
     uint32_t                         scale_z_addr = 0;
     InputFormat                      src_fmt = InputFormat::E5M2;
     unsigned                         elements_per_dotp = 0;
-    unsigned                         input_block_size = 32;
+    unsigned                         input_block_elements = mxcore::DefaultInputBlockBytes;
     OutputFormat                     output_format = OutputFormat::FP32;
     unsigned                         result_bits = 32;
     bool                             quantize_mx = false;
@@ -771,6 +803,9 @@ MXCore::MXCore(vp::ComponentConf &config)
     this->vs = get_js_config()->get("vector_size")->get_int();
     this->npe = get_js_config()->get("npe")->get_int();
     this->reuse = get_js_config()->get("reuse")->get_int();
+    if (auto *block = get_js_config()->get("input_block_bytes")) {
+        this->input_block_bytes = block->get_int();
+    }
     this->pipe_regs = get_js_config()->get("num_pipe_regs")->get_int();
     this->preload_threshold = get_js_config()->get("preload_threshold")->get_int();
     this->num_cores = get_js_config()->get("num_cores")->get_int();
@@ -778,6 +813,9 @@ MXCore::MXCore(vp::ComponentConf &config)
 
     if (this->pipe_regs != 4) {
         throw std::invalid_argument("MXCore requires four pipeline stages to match fpnew_mxdotp_multi_opt");
+    }
+    if (!mxcore::valid_input_block_bytes(this->input_block_bytes)) {
+        throw std::invalid_argument("MXCore input_block_bytes must be a power of two in [2,1024]");
     }
 
     if (!power_of_two(this->vs) || this->vs < 2 || this->vs > 1024u || !power_of_two(this->npe) ||
@@ -1201,7 +1239,8 @@ void MXCore::start_next_job(bool overlap) {
     }
     const bool fp4 = this->src_fmt == InputFormat::E2M1;
     this->elements_per_dotp = (fp4 ? 2u : 1u) * this->vs;
-    this->input_block_size = fp4 ? 64 : 32;
+    const unsigned block_bytes = this->standalone ? mxcore::DefaultInputBlockBytes : this->input_block_bytes;
+    this->input_block_elements = (fp4 ? 2u : 1u) * block_bytes;
 
     // Match gwaihir's highest-output-bit priority.
     if (ctrl & (1u << 24)) {
@@ -1223,7 +1262,7 @@ void MXCore::start_next_job(bool overlap) {
     this->a_row_tiles = this->reg_file()[9] & 15; // M / Reuse
     this->b_col_tiles = (this->reg_file()[9] >> 4) & 31; // N / NPE
     this->inner_tiles = (this->reg_file()[9] >> 9) & 127; // K / VS
-    this->inner_blocks = (this->reg_file()[9] >> 16) & 127; // ceil(K / input_block_size)
+    this->inner_blocks = (this->reg_file()[9] >> 16) & 127; // ceil(K / input_block_elements)
     this->sa_vec_per_block = (this->reg_file()[9] >> 23) & 63;
     this->a_tile_size = this->reg_file()[10];
     this->b_tile_size = this->reg_file()[11];
@@ -1231,7 +1270,7 @@ void MXCore::start_next_job(bool overlap) {
     this->iter_count = this->reg_file()[15] & 0xffff; // (K / elements_per_dotp) * Reuse
 
     this->repack_streams = mxcore::needs_repacking(this->vs, this->npe, this->reuse, this->bandwidth,
-        this->m_size, this->k_size, this->n_size, fp4 ? 4 : 8, this->result_bits,
+        this->m_size, this->k_size, this->n_size, fp4 ? 4 : 8, this->input_block_bytes, this->result_bits,
         this->preload, this->standalone, this->standalone_input_bf16 ? 16 : 32);
     this->repack_streams = this->repack_streams ||
         ((this->a_addr | this->b_addr | this->scale_a_addr | this->scale_b_addr |
@@ -1255,11 +1294,11 @@ void MXCore::start_next_job(bool overlap) {
 
     // A single short-K tile finishes before the fixed RTL scale reuse counters
     // need to advance to the next tile. Keep other partial-block jobs unsupported.
-    const bool single_short_block = this->k_size < this->input_block_size &&
+    const bool single_short_block = this->k_size < this->input_block_elements &&
                                     this->m_size == this->reuse && this->n_size == this->npe;
     if (!this->repack_streams && !this->standalone &&
         (!this->k_size || this->k_size % this->elements_per_dotp ||
-         (this->k_size % this->input_block_size && !single_short_block) ||
+         (this->k_size % this->input_block_elements && !single_short_block) ||
          this->k_size / this->elements_per_dotp * uint64_t(this->reuse) > 65535)) {
         throw std::invalid_argument(
             "requires complete input vectors, a 16-bit iteration count, and full scale blocks "
@@ -1276,11 +1315,11 @@ void MXCore::start_next_job(bool overlap) {
 
     if (!this->repack_streams && !this->standalone &&
         (this->inner_tiles != this->k_size / this->vs ||
-         this->inner_blocks != (this->k_size + this->input_block_size - 1) / this->input_block_size ||
+         this->inner_blocks != (this->k_size + this->input_block_elements - 1) / this->input_block_elements ||
          this->a_tile_size != this->reuse * this->vs * input_bits ||
          this->b_tile_size != this->npe * this->vs * input_bits ||
          this->iter_count != compute_chunks * this->reuse ||
-         this->sa_vec_per_block != std::min(32u / this->vs, compute_chunks))) {
+         this->sa_vec_per_block != std::min(this->input_block_bytes / this->vs, compute_chunks))) {
         throw std::invalid_argument("inconsistent programmed GEMM tile sizes/iteration count");
     }
 
@@ -1303,7 +1342,7 @@ void MXCore::start_next_job(bool overlap) {
         this->a_row_tiles = this->m_size / this->reuse;
         this->b_col_tiles = this->n_size / this->npe;
         this->inner_tiles = this->k_size / this->vs;
-        this->inner_blocks = (this->k_size + this->input_block_size - 1) / this->input_block_size;
+        this->inner_blocks = (this->k_size + this->input_block_elements - 1) / this->input_block_elements;
         this->iter_count = compute_chunks * this->reuse;
     }
     this->init_mxcore_meta_data();
@@ -1403,7 +1442,7 @@ bool MXCore::output_compatible() const {
     const unsigned k = (regs[7] >> 10) & 4095;
     const bool fp4 = ((ctrl >> 9) & 15) == unsigned(InputFormat::E2M1);
     bool repacked = mxcore::needs_repacking(this->vs, this->npe, this->reuse, this->bandwidth,
-        m, k, n, fp4 ? 4 : 8, mxcore::output_bits(format), (ctrl >> 26) & 1, standalone,
+        m, k, n, fp4 ? 4 : 8, this->input_block_bytes, mxcore::output_bits(format), (ctrl >> 26) & 1, standalone,
         standalone && ((ctrl >> 28) & 1) ? 16 : 32);
     repacked = repacked || ((regs[0] | regs[1] | regs[2] | regs[3] | regs[4] | regs[5] | regs[6]) & 3);
     // The extended byte adapter and RTL lane arrays have different storage
@@ -1537,7 +1576,7 @@ void MXCore::check_completion() {
 }
 
 void MXCore::init_flexible_meta_data() {
-    const unsigned groups = std::max(1u, this->vs / 32);
+    const unsigned groups = this->scale_groups_per_vector();
     const unsigned c_bytes = this->npe * (this->standalone_input_bf16 ? 2 : 4);
     const unsigned widths[NB_STREAMS] = {this->vs, this->vs * this->npe,
         groups * this->reuse, groups * this->npe, 1, 1, c_bytes};
@@ -1755,10 +1794,11 @@ unsigned MXCore::alloc_req_slot(unsigned stream) {
     slot.granted_at = -1;
     slot.stream = stream;
     slot.epoch = this->epoch;
-    slot.owner = stream == STREAM_Z || stream == STREAM_SZ ? this->output_jobs.front().id : this->compute_output_id;
+    const bool output = stream == STREAM_Z || stream == STREAM_SZ;
+    slot.owner = output ? this->output_jobs.front().id : this->compute_output_id;
     slot.available_at = this->clock.get_cycles() + 1;
     slot.response_traced = false;
-    slot.req->prepare();
+    slot.req->prepare(output ? this->output_jobs.front().repacked : this->repack_streams);
     slot.req->set_data(slot.buf);
     slot.req->status = vp::IO_REQ_OK;
     this->hci_fifos[hci_channel(stream)].push_request(i, this->clock.get_cycles());
@@ -2351,7 +2391,8 @@ void MXCore::process_compute(bool clearing) {
         if (this->repack_streams) {
             for (unsigned col = 0; col < this->npe; ++col) {
                 const auto result = mxcore::flexible_dotp(operands[0].data(), operands[1].data() + col * this->vs,
-                    this->vs, operands[2].data(), operands[3].data() + col, this->npe, this->src_fmt, d ? d[col] : 0);
+                    this->vs, this->input_block_bytes, operands[2].data(), operands[3].data() + col,
+                    this->npe, this->src_fmt, d ? d[col] : 0);
                 computed_bits[col] = result.bits;
                 computed_status |= result.status;
             }
@@ -2756,7 +2797,7 @@ void MXCore::init_input_buffers() {
         uint64_t(this->npe) * this->inner_blocks * this->b_col_tiles < this->bandwidth;
     this->b_buffer.configure(this->bandwidth, this->input_width[STREAM_B], this->reuse, 1);
     this->scale_b_buffer.configure(this->bandwidth, this->input_width[STREAM_SB], this->reuse,
-                                   this->input_block_size / this->elements_per_dotp, this->scale_b_short);
+                                   this->input_block_elements / this->elements_per_dotp, this->scale_b_short);
 }
 
 FifoLanes &MXCore::get_input_buffer(unsigned stream) {
@@ -2795,7 +2836,7 @@ bool MXCore::input_can_push(unsigned stream) const {
 
 bool MXCore::input_valid(unsigned stream) const {
     if (this->repack_streams) {
-        const unsigned groups = std::max(1u, this->vs / 32);
+        const unsigned groups = this->scale_groups_per_vector();
         const unsigned length = stream == STREAM_A ? this->vs : stream == STREAM_B ? this->vs * this->npe :
                                 groups * (stream == STREAM_SA ? this->reuse : this->npe);
         return this->repack_streams_inputs[stream].valid(length);
@@ -2810,7 +2851,7 @@ bool MXCore::input_valid(unsigned stream) const {
 
 Bytes MXCore::input_peek(unsigned stream) const {
     if (this->repack_streams) {
-        const unsigned groups = std::max(1u, this->vs / 32);
+        const unsigned groups = this->scale_groups_per_vector();
         if (stream == STREAM_SA) {
             Bytes result;
             for (unsigned group = 0; group < groups; ++group)
@@ -2857,9 +2898,9 @@ void MXCore::input_pop(unsigned stream) {
         if ((this->compute_count + 1) % this->reuse) return;
         if (stream == STREAM_B) { input.pop(this->vs * this->npe); return; }
         const unsigned chunk = unsigned(this->compute_count / this->reuse) % (this->k_size / this->elements_per_dotp);
-        const unsigned factor = std::max(1u, 32 / this->vs);
+        const unsigned factor = std::max(1u, this->input_block_bytes / this->vs);
         if ((chunk + 1) % factor && (chunk + 1) % (this->k_size / this->elements_per_dotp)) return;
-        input.pop(std::max(1u, this->vs / 32) * (stream == STREAM_SA ? this->reuse : this->npe));
+        input.pop(this->scale_groups_per_vector() * (stream == STREAM_SA ? this->reuse : this->npe));
         return;
     }
     if (stream == STREAM_B || stream == STREAM_SB) {
@@ -2871,7 +2912,7 @@ void MXCore::input_pop(unsigned stream) {
     const unsigned beat = this->bandwidth;
     const unsigned output = this->input_width[stream];
     const unsigned reuse = this->reuse;
-    const unsigned factor = this->input_block_size / this->elements_per_dotp;
+    const unsigned factor = this->input_block_elements / this->elements_per_dotp;
     auto          &fifo = this->get_input_buffer(stream);
     unsigned      &slice = this->input_slice[stream];
     unsigned      &row = this->input_row[stream];
