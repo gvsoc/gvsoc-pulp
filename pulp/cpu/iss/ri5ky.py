@@ -97,6 +97,22 @@ class Ri5kyConfig(RiscvConfig):
     divsqrt_small_stall: int = cfg_field(default=0, dump=True, desc=(
         "divsqrt_stall for the divides and square roots of the formats smaller than FP32"
     ))
+    shared_int64: bool = cfg_field(default=False, dump=True, desc=(
+        "True if the Int64 instructions (register pairs) go to a 64-bit ALU shared by the "
+        "cores of the FPU of the core (nb_fpu, fpu_id), one instruction per cycle; False: "
+        "the core's own"
+    ))
+    shared_div_chunk_bits: int = cfg_field(default=0, dump=True, desc=(
+        "Divides and remainders on a divider shared by the cores of the FPU of the core "
+        "(nb_fpu, fpu_id): bits of the dividend it processes per cycle (one cycle for each "
+        "chunk which is not only a sign or zero extension). 0: the core's own serial divider"
+    ))
+    shared_div_stall: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles a divide holds the core on top of the cycles of the shared divider"
+    ))
+    shared_rem_stall: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles a remainder holds the core on top of the cycles of the shared divider"
+    ))
     fp32_latency: int = cfg_field(default=0, dump=True, desc=(
         "Pipeline registers of the FP32 FMA (C_LAT_FP32 of the core): an instruction using "
         "the result of an FP32 add / mul / FMA waits that many cycles more, independent ones "

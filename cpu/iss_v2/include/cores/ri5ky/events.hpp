@@ -26,6 +26,10 @@ public:
     static constexpr int RESOURCE_FPU_FP32 = 1;
     static constexpr int RESOURCE_DIVSQRT = 2;
     static constexpr int RESOURCE_DIVSQRT_SMALL = 3;
+    // The 64-bit ALU instructions (Int64) and the 32-bit divides, on units
+    // shared like the FPUs
+    static constexpr int RESOURCE_INT64 = 4;
+    static constexpr int RESOURCE_INT_DIV = 5;
 
     inline void event_cycle_enable();
     inline void event_cycle_disable();
@@ -55,6 +59,13 @@ public:
     void flush_cycles();
 
 private:
+
+    // The shared divider (shared_div_chunk_bits > 0): bits of the dividend
+    // it processes per cycle, and what a divide and a remainder hold the
+    // core on top of those cycles
+    int div_chunk_bits = 0;
+    int div_stall = 0;
+    int rem_stall = 0;
 
     int64_t imiss_start_cyclestamp;
     int64_t cycles_start_cyclestamp;

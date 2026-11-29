@@ -42,6 +42,22 @@ void Ri5kyEvents::start()
         this->iss.resources.bind(RESOURCE_DIVSQRT_SMALL, parent, "divsqrt", 1, 0,
             config->divsqrt_small_bandwidth, 0, config->divsqrt_small_stall);
     }
+
+    // The 64-bit ALU and the divider of the APU, shared by the cores of the
+    // FPU (same instance) when the FPUs are: the 64-bit ALU takes one
+    // instruction per cycle; what a divide costs depends on its dividend,
+    // see event_div_account
+    if (shared && config->shared_int64)
+    {
+        this->iss.resources.bind(RESOURCE_INT64, scope, "int64", nb_fpu, fpu, 1, 0);
+    }
+    if (shared && config->shared_div_chunk_bits > 0)
+    {
+        this->iss.resources.bind(RESOURCE_INT_DIV, scope, "int_div", nb_fpu, fpu, 0, 0);
+        this->div_chunk_bits = config->shared_div_chunk_bits;
+        this->div_stall = config->shared_div_stall;
+        this->rem_stall = config->shared_rem_stall;
+    }
 }
 
 void Ri5kyEvents::reset(bool active)

@@ -180,6 +180,34 @@ inline void Ri5kyEvents::event_insn_latency_account(iss_insn_t *insn,
 inline void Ri5kyEvents::event_div_account(iss_reg_t dividend, iss_reg_t divisor,
                                             bool is_signed, bool is_rem)
 {
+    if (this->div_chunk_bits > 0)
+    {
+        // The shared divider (gwt_sd2div): one cycle per chunk of the
+        // dividend which is not only a sign or zero extension, at least
+        // one, and the core waits for the result: the chunks plus the
+        // pipeline stages, one more for a remainder
+        uint32_t x = (uint32_t)dividend;
+        int bits;
+        if (is_signed)
+        {
+            bits = 32 - __builtin_clrsb((int32_t)x);
+        }
+        else
+        {
+            bits = x == 0 ? 0 : 32 - __builtin_clz(x);
+        }
+        int chunks = (bits + this->div_chunk_bits - 1) / this->div_chunk_bits;
+        if (chunks < 1)
+        {
+            chunks = 1;
+        }
+        int stall = chunks + (is_rem ? this->rem_stall : this->div_stall);
+        if (this->iss.resources.use(RESOURCE_INT_DIV, chunks, stall))
+        {
+            return;
+        }
+    }
+
     // RI5CY's divider (riscv_alu_div.sv) is a serial bit-iteration unit
     // whose cycle count is dominated by the divisor's leading-zero
     // pre-shift (riscv_alu.sv:1035-1036). Per-div total cycles:

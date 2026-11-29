@@ -62,5 +62,7 @@ void Ri5ky::start()
         // fewer iterations
         this->iss.resources.attach_tag("fdiv", Ri5kyEvents::RESOURCE_DIVSQRT);
         this->iss.resources.attach_tag("sfdiv", Ri5kyEvents::RESOURCE_DIVSQRT_SMALL);
+        // The Int64 instructions, on the 64-bit ALU
+        this->iss.resources.attach_tag("int64", Ri5kyEvents::RESOURCE_INT64);
     }
 }
