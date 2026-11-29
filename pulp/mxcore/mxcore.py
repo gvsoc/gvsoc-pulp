@@ -4,9 +4,15 @@ import gvsoc.systree
 class MXCore(gvsoc.systree.Component):
     """MXCore controller, input buffers, compute engine and result buffers.
 
-    Existing RTL geometries keep their original lane/FIFO timing. Other
+    Single jobs with existing RTL geometries keep their lane/FIFO timing. Other
     supported geometries automatically repack byte streams; their timing is
     exploratory. No additional mode parameter is required.
+
+    Two MMIO configuration banks queue jobs while the engine is busy. A bank
+    becomes available at compute acknowledgement; the older output retains its
+    own destination and event owner while the next compatible job computes.
+    Input tail padding is discarded at context changes. Switching the byte
+    adapter waits for the older output; multi-job timing is not RTL-calibrated.
 
     Parameters
     ----------

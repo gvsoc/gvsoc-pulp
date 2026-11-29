@@ -4,8 +4,7 @@
 #include <vp/register.hpp>
 #include <vp/time/time_event.hpp>
 #include "tb_tcdm_memory.hpp"
-#include "pulp/mxcore/b_buffer.hpp"
-#include "pulp/mxcore/tcdm_request.hpp"
+#include "pulp/mxcore/mxcore.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -44,50 +43,7 @@ public:
             throw std::invalid_argument("Invalid MXCore memory stall probability/seed");
         stall_seed = unsigned(seed);
         load_grants(get_js_config()->get_child_str("grant_file"));
-        M = get_js_config()->get_child_int("m");
-        K = get_js_config()->get_child_int("k");
-        N = get_js_config()->get_child_int("n");
-        VS = get_js_config()->get_child_int("vector_size");
-        Reuse = get_js_config()->get_child_int("reuse");
-        NPE = get_js_config()->get_child_int("npe");
-        if (M > 1024 || K > 4095 || N > 1024)
-            throw std::invalid_argument("M/K/N cannot be encoded in the 10/12/10-bit register fields");
-        const unsigned input_bits = get_js_config()->get_child_int("input_bits");
-        const unsigned input_block = get_js_config()->get_child_int("input_block_size");
-        const uint32_t input_control = get_js_config()->get_child_int("input_control");
-        const uint32_t output_control = get_js_config()->get_child_int("output_control");
-        const unsigned elements_per_dotp = VS * 8 / input_bits;
-        const unsigned a_row_tiles = M / Reuse;
-        const unsigned b_col_tiles = N / NPE;
-        const unsigned inner_tiles = K / VS;
-        const unsigned inner_blocks = (K + input_block - 1) / input_block;
-        const unsigned compute_chunks = K / elements_per_dotp;
-        const unsigned sa_vec_per_block = std::min(32u / VS, compute_chunks);
-        result_bits = get_js_config()->get_child_int("result_bits");
-        repack_streams = mxcore::needs_repacking(VS, NPE, Reuse, Bandwidth, M, K, N, input_bits,
-            result_bits, preload, standalone, standalone_input_bits);
-        b_base = standalone ? ABase : ABase + M * K * input_bits / 8;
-        scale_a_base = standalone ? ABase : b_base + K * N * input_bits / 8;
-        scale_b_base = standalone ? ABase : scale_a_base + M * inner_blocks;
-        result_base = standalone ? ABase : scale_b_base + N * inner_blocks;
-        scale_bytes = result_bits <= 8 ? M * (N / NPE) * ((NPE + 31) / 32) : 0;
-        result_bytes = M * N * result_bits / 8;
-        c_input_bytes = standalone ? M * N * standalone_input_bits / 8 : preload ? M * N * 4 : 0;
-        scale_base = result_base + ((preload || standalone) ? c_input_bytes : result_bytes);
-        repack_streams = repack_streams ||
-            ((ABase | b_base | scale_a_base | scale_b_base | result_base | scale_base) & 3);
-        memory.resize(std::max(scale_base + scale_bytes, result_base + result_bytes) + Bandwidth);
-
-        registers = {ABase, b_base, scale_a_base, scale_b_base, result_base, result_base, scale_base,
-                     ((N & 1023u) << 22) | (K << 10) | (M & 1023u),
-                     input_control | (19u << 3) | output_control | (uint32_t(preload) << 26) |
-                         (uint32_t(standalone) << 27) |
-                         (uint32_t(standalone && standalone_input_bits == 16) << 28),
-                     ((sa_vec_per_block & 63u) << 23) | ((inner_blocks & 127u) << 16) |
-                         ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u),
-                     Reuse * VS * input_bits, NPE * VS * input_bits,
-                     Reuse * NPE * (standalone ? standalone_input_bits : 32),
-                     Reuse * NPE * result_bits, Reuse * ((NPE + 31) / 32) * 8, Reuse * compute_chunks};
+        this->configure_job(get_js_config());
 
         memory_port.set_req_meth(access);
         completion.set_sync_meth(completed);
@@ -139,7 +95,7 @@ public:
 
 private:
     enum class Phase {
-        RESET, START, SOFT_CLEAR, ACQUIRE, PROGRAM, TRIGGER, TRIGGER_RETURN,
+        RESET, START, SOFT_CLEAR, ACQUIRE, PROGRAM, TRIGGER, TRIGGER_RETURN, VERIFY_FINISHED, VERIFY_STATUS, VERIFY_RUNNING,
         WAIT_COMPLETION, FINISH_CLEAR, FINISH_CLEAR_RETURN, TAIL, DONE
     };
     enum class MmioState { IDLE, PENDING, RETURNED };
@@ -214,6 +170,113 @@ private:
     std::string input_file, input_format, output_format;
     std::string output_file, golden_file;
     std::vector<uint8_t> golden_output;
+
+    void configure_job(js::Config *config) {
+        input_file = config->get_child_str("input_file");
+        golden_file = config->get_child_str("golden_file");
+        input_format = config->get_child_str("input_format");
+        output_format = config->get_child_str("output_format");
+        preload = config->get_child_int("preload");
+        standalone = config->get_child_int("standalone");
+        standalone_input_bits = config->get_child_int("standalone_input_bits");
+        M = config->get_child_int("m");
+        K = config->get_child_int("k");
+        N = config->get_child_int("n");
+        VS = config->get_child_int("vector_size");
+        Reuse = config->get_child_int("reuse");
+        NPE = config->get_child_int("npe");
+        if (M > 1024 || K > 4095 || N > 1024)
+            throw std::invalid_argument("M/K/N cannot be encoded in the 10/12/10-bit register fields");
+        const unsigned input_bits = config->get_child_int("input_bits");
+        const unsigned input_block = config->get_child_int("input_block_size");
+        const uint32_t input_control = config->get_child_int("input_control");
+        const uint32_t output_control = config->get_child_int("output_control");
+        const unsigned elements_per_dotp = VS * 8 / input_bits;
+        const unsigned a_row_tiles = M / Reuse;
+        const unsigned b_col_tiles = N / NPE;
+        const unsigned inner_tiles = K / VS;
+        const unsigned inner_blocks = (K + input_block - 1) / input_block;
+        const unsigned compute_chunks = K / elements_per_dotp;
+        const unsigned sa_vec_per_block = std::min(32u / VS, compute_chunks);
+        result_bits = config->get_child_int("result_bits");
+        repack_streams = mxcore::needs_repacking(VS, NPE, Reuse, Bandwidth, M, K, N, input_bits,
+            result_bits, preload, standalone, standalone_input_bits);
+        b_base = standalone ? ABase : ABase + M * K * input_bits / 8;
+        scale_a_base = standalone ? ABase : b_base + K * N * input_bits / 8;
+        scale_b_base = standalone ? ABase : scale_a_base + M * inner_blocks;
+        result_base = standalone ? ABase : scale_b_base + N * inner_blocks;
+        scale_bytes = result_bits <= 8 ? M * (N / NPE) * ((NPE + 31) / 32) : 0;
+        result_bytes = M * N * result_bits / 8;
+        c_input_bytes = standalone ? M * N * standalone_input_bits / 8 : preload ? M * N * 4 : 0;
+        scale_base = result_base + ((preload || standalone) ? c_input_bytes : result_bytes);
+        repack_streams = repack_streams ||
+            ((ABase | b_base | scale_a_base | scale_b_base | result_base | scale_base) & 3);
+        memory.resize(std::max(scale_base + scale_bytes, result_base + result_bytes) + Bandwidth);
+
+        registers = {ABase, b_base, scale_a_base, scale_b_base, result_base, result_base, scale_base,
+                     ((N & 1023u) << 22) | (K << 10) | (M & 1023u),
+                     input_control | (19u << 3) | output_control | (uint32_t(preload) << 26) |
+                         (uint32_t(standalone) << 27) |
+                         (uint32_t(standalone && standalone_input_bits == 16) << 28),
+                     ((sa_vec_per_block & 63u) << 23) | ((inner_blocks & 127u) << 16) |
+                         ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u),
+                     Reuse * VS * input_bits, NPE * VS * input_bits,
+                     Reuse * NPE * (standalone ? standalone_input_bits : 32),
+                     Reuse * NPE * result_bits, Reuse * ((NPE + 31) / 32) * 8, Reuse * compute_chunks};
+    }
+
+    struct Job {
+        unsigned m, k, n, z, sz, z_bytes, sz_bytes, bits, c_bits;
+        bool preload, standalone, repacked;
+        std::string input, output, memory_file, golden_file;
+        std::array<uint32_t, 16> regs;
+        std::vector<uint8_t> golden;
+        uint32_t trigger = 0;
+        int64_t compute_cycle = -1, output_cycle = -1;
+    };
+    std::vector<Job> jobs;
+    bool sequence_mode = false;
+    size_t submit_index = 0, compute_completions = 0, output_completions = 0;
+    uint64_t full_queue_polls = 0;
+
+    void select_job(size_t index) {
+        const auto &j = jobs.at(index);
+        M = j.m; K = j.k; N = j.n;
+        result_base = j.z; scale_base = j.sz;
+        result_bytes = j.z_bytes; scale_bytes = j.sz_bytes; result_bits = j.bits;
+        preload = j.preload; standalone = j.standalone; standalone_input_bits = j.c_bits;
+        repack_streams = j.repacked; input_format = j.input; output_format = j.output;
+        input_file = j.memory_file; golden_file = j.golden_file;
+        registers = j.regs; golden_output = j.golden;
+    }
+
+    void load_jobs(js::Config *entries) {
+        sequence_mode = true;
+        jobs.clear();
+        std::vector<uint8_t> all_memory;
+        for (auto *entry : entries->get_elems()) {
+            configure_job(entry);
+            std::fill(memory.begin(), memory.end(), 0);
+            load_input(); load_golden();
+            const size_t base = (all_memory.size() + 63) & ~size_t(63);
+            if (base + memory.size() > 512 * 1024 * 1024)
+                throw std::invalid_argument("Job list exceeds the TB's 512 MiB memory limit");
+            Job j{};
+            j.m=M; j.k=K; j.n=N; j.z=base+result_base; j.sz=base+scale_base;
+            j.z_bytes=result_bytes; j.sz_bytes=scale_bytes; j.bits=result_bits; j.c_bits=standalone_input_bits;
+            j.preload=preload; j.standalone=standalone; j.repacked=repack_streams;
+            j.input=input_format; j.output=output_format; j.memory_file=input_file; j.golden_file=golden_file;
+            j.regs=registers; j.golden=golden_output; j.trigger=entry->get_child_int("trigger_value");
+            for (unsigned i=0;i<7;++i) j.regs[i]+=uint32_t(base);
+            all_memory.resize(base+memory.size());
+            std::copy(memory.begin(),memory.end(),all_memory.begin()+base);
+            jobs.push_back(std::move(j));
+        }
+        memory=std::move(all_memory);
+        submit_index=compute_completions=output_completions=0;
+        full_queue_polls=0;
+        select_job(0);
+    }
 
     bool next_memory_token(std::istream &input, std::string &token,
                            unsigned &line, unsigned &token_line, const std::string &path) const {
@@ -516,12 +579,16 @@ private:
         switch (phase) {
         case Phase::SOFT_CLEAR:
             phase = Phase::ACQUIRE;
+            if (sequence_mode) { timer.enqueue(4); return; }
             break;
         case Phase::ACQUIRE:
             // The RTL polls while status[31] is set; the watchdog bounds retries.
             if (!(readback & (1u << 31))) {
+                if (sequence_mode && readback != uint8_t(submit_index))
+                    throw std::logic_error("ACQUIRE job ID " + std::to_string(readback) + " expected " + std::to_string(uint8_t(submit_index)));
                 phase = Phase::PROGRAM;
             }
+            else if (sequence_mode && readback == uint32_t(-1)) ++full_queue_polls;
             break;
         case Phase::PROGRAM:
             if (++register_index == registers.size()) phase = Phase::TRIGGER;
@@ -532,6 +599,20 @@ private:
             phase = Phase::TRIGGER_RETURN;
             timer.enqueue(1); // PERIPH_WRITE's final termination edge.
             return;
+        case Phase::VERIFY_FINISHED:
+            if (readback != std::min<size_t>(2, jobs.size())) throw std::logic_error("FINISHED count mismatch");
+            phase = Phase::VERIFY_STATUS;
+            break;
+        case Phase::VERIFY_STATUS:
+            if (readback != 0) throw std::logic_error("STATUS not free after all jobs");
+            phase = Phase::VERIFY_RUNNING;
+            break;
+        case Phase::VERIFY_RUNNING:
+            if (readback != uint8_t(jobs.size())) throw std::logic_error("RUNNING count/wrap mismatch");
+            std::cout << "[JOBS] CSR PASS FINISHED=" << std::min<size_t>(2,jobs.size())
+                      << " STATUS=0 RUNNING=" << readback << " full_queue_polls=" << full_queue_polls << '\n';
+            phase = Phase::FINISH_CLEAR;
+            break;
         case Phase::FINISH_CLEAR:
             phase = Phase::FINISH_CLEAR_RETURN;
             timer.enqueue(1);
@@ -562,8 +643,9 @@ private:
                 self.reset_release_cycle = self.clock.get_cycles();
                 self.dut_reset.sync(false);
                 self.wave_reset.set(0);
-                self.load_input();
-                self.load_golden();
+                auto *entries = self.get_js_config()->get("jobs");
+                if (entries && entries->get_size()) self.load_jobs(entries);
+                else { self.load_input(); self.load_golden(); }
                 self.phase = Phase::START;
                 self.timer.enqueue(0);
                 return;
@@ -605,13 +687,31 @@ private:
                 self.trigger_issue_cycle = self.clock.get_cycles();
                 if (self.watchdog.is_enqueued()) self.watchdog.cancel();
                 self.watchdog.enqueue(TimeoutCycles);
-                self.monitor_event.enqueue(1);
-                self.peripheral(0x00, true, 0);
+                if (!self.sequence_mode) self.monitor_event.enqueue(1);
+                if (self.sequence_mode) std::cout << "[JOB " << self.submit_index << "] TRIGGER " << self.trigger_issue_cycle << '\n';
+                self.peripheral(0x00, true, self.sequence_mode ? self.jobs[self.submit_index].trigger : 0);
                 break;
             case Phase::TRIGGER_RETURN:
                 self.trigger_return_cycle = self.clock.get_cycles();
-                self.phase = Phase::WAIT_COMPLETION;
-                if (self.completion_seen) self.begin_finish();
+                if (self.sequence_mode && ++self.submit_index < self.jobs.size()) {
+                    self.select_job(self.submit_index);
+                    self.register_index = 0;
+                    self.trigger_accept_cycle = -1;
+                    self.phase = Phase::ACQUIRE;
+                    self.timer.enqueue(1);
+                } else {
+                    self.phase = Phase::WAIT_COMPLETION;
+                    if (self.completion_seen && !self.sequence_mode) self.begin_finish();
+                }
+                break;
+            case Phase::VERIFY_FINISHED:
+                self.peripheral(0x08, false);
+                break;
+            case Phase::VERIFY_STATUS:
+                self.peripheral(0x0c, false);
+                break;
+            case Phase::VERIFY_RUNNING:
+                self.peripheral(0x10, false);
                 break;
             case Phase::FINISH_CLEAR:
                 self.peripheral(0x14, true, 0);
@@ -651,7 +751,7 @@ private:
         auto &self = *static_cast<MXCoreTestbench *>(block);
         mxcore::tb::MemoryBeat beat;
         beat.address = request->get_addr();
-        beat.byte_addressed = self.repack_streams;
+        beat.byte_addressed = self.sequence_mode || self.repack_streams;
         const uint64_t size = request->get_size();
         if (!size || size > Bandwidth || !request->get_data()) return vp::IO_REQ_INVALID;
         beat.size = unsigned(size);
@@ -732,7 +832,12 @@ private:
             self.fail("MXCore compute event arrived before the testbench trigger");
             return;
         }
-        if (self.compute_raised_cycle < 0) self.compute_raised_cycle = self.clock.get_cycles();
+        if (self.sequence_mode) {
+            if (self.compute_completions >= self.jobs.size()) { self.fail("Duplicate compute event"); return; }
+            const size_t index = self.compute_completions++;
+            self.jobs[index].compute_cycle = self.clock.get_cycles();
+            std::cout << "[JOB " << index << "] COMPUTE " << self.clock.get_cycles() << '\n';
+        } else if (self.compute_raised_cycle < 0) self.compute_raised_cycle = self.clock.get_cycles();
     }
 
     static void completed(vp::Block *block, bool value) {
@@ -743,7 +848,22 @@ private:
             self.fail("MXCore output event arrived before the testbench trigger");
             return;
         }
-        if (self.completion_raised_cycle < 0) self.completion_raised_cycle = self.clock.get_cycles();
+        if (self.sequence_mode) {
+            try {
+                if (self.output_completions >= self.jobs.size()) throw std::logic_error("Duplicate output event");
+                const size_t index = self.output_completions;
+                if (self.jobs[index].compute_cycle < 0) throw std::logic_error("Output before its compute event");
+                self.jobs[index].output_cycle = self.clock.get_cycles();
+                std::cout << "[JOB " << index << "] OUTPUT " << self.clock.get_cycles() << '\n';
+                self.select_job(index);
+                if (!self.check_output()) throw std::logic_error("Job output differs from golden");
+                self.select_job(std::min(self.submit_index, self.jobs.size()-1));
+                if (++self.output_completions == self.jobs.size()) {
+                    self.phase = Phase::VERIFY_FINISHED;
+                    self.timer.enqueue(3);
+                }
+            } catch (const std::exception &error) { self.fail(error.what()); }
+        } else if (self.completion_raised_cycle < 0) self.completion_raised_cycle = self.clock.get_cycles();
     }
 
     static void monitor(vp::Block *block, vp::ClockEvent *) {
@@ -796,8 +916,15 @@ private:
         if (tail_event.is_enqueued()) tail_event.cancel();
         if (wave_clock_event.is_enqueued()) wave_clock_event.cancel();
         phase = Phase::DONE;
-        save_output();
-        time.get_engine()->quit(check_output() ? 0 : 1);
+        if (sequence_mode) {
+            if (compute_completions != jobs.size() || output_completions != jobs.size())
+                throw std::logic_error("Lost job completion event");
+            std::cout << "[JOBS] PASS " << jobs.size() << " jobs\n";
+            time.get_engine()->quit(0);
+        } else {
+            save_output();
+            time.get_engine()->quit(check_output() ? 0 : 1);
+        }
     }
 };
 

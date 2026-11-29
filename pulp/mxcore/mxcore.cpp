@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // MXCore HWPE. Register input, clocked FSM and completion follow LightRedmule's
 // component structure; register semantics and the data path follow MXCore RTL.
-#include "b_buffer.hpp"
-#include "hci_fifo.hpp"
+#include "mxcore.hpp"
 #include "mxdotp.hpp"
 #include "quantizer.hpp"
-#include "tcdm_request.hpp"
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -23,6 +21,209 @@
 #include <boost/multiprecision/cpp_int.hpp>
 
 namespace mxcore {
+
+// Two logical rows, following mxcore_b_buffer_ctrl for vectors B and ScaleB.
+// A narrow row is loaded from a slice of the current HCI response without
+// consuming that response until its last slice has been loaded.
+class BBuffer {
+  public:
+    using Row = std::vector<uint8_t>;
+
+    void configure(unsigned beat_bytes, unsigned row_bytes, unsigned reuse,
+                   unsigned scale_factor, bool short_matrix = false) {
+        if (!beat_bytes || !row_bytes || !reuse || !scale_factor ||
+            (beat_bytes >= row_bytes ? beat_bytes % row_bytes : row_bytes % beat_bytes)) {
+            throw std::invalid_argument("MXCore B buffer requires integral row/beat widths");
+        }
+        this->beat_bytes = beat_bytes;
+        this->row_bytes = row_bytes;
+        this->reuse = reuse;
+        this->scale_factor = scale_factor;
+        this->short_matrix = short_matrix;
+        for (auto &row : this->rows) {
+            row.assign(row_bytes, 0);
+        }
+        this->clear();
+    }
+
+    void clear() {
+        this->full.fill(false);
+        this->write_row = this->read_row = 0;
+        this->write_word = this->write_slice = 0;
+        this->reuse_count = this->scale_count = 0;
+    }
+
+    bool input_ready(bool input_valid) const {
+        if (this->full[this->write_row]) {
+            return false;
+        }
+        if (this->row_bytes < this->beat_bytes) {
+            // RTL SLICE mode asserts ready only when the whole beat is used.
+            return input_valid && (this->short_matrix ||
+                                  this->write_slice + 1 == this->beat_bytes / this->row_bytes);
+        }
+        return true;
+    }
+
+    bool valid() const { return this->full[this->read_row]; }
+
+    const Row &peek() const {
+        if (!this->valid()) {
+            throw std::logic_error("MXCore B buffer read before a complete row");
+        }
+        return this->rows[this->read_row];
+    }
+
+    bool empty() const {
+        return !this->full[0] && !this->full[1] && !this->write_word && !this->write_slice;
+    }
+
+    // Clock both sides using old row_full, as in the RTL always_comb block.
+    // Returns whether the upstream response was consumed at this edge.
+    bool clock(const uint8_t *beat, bool consume_row) {
+        const bool valid_before = this->valid();
+        const bool load = beat && !this->full[this->write_row];
+        const bool consume_beat = beat && this->input_ready(true);
+        if (consume_row && !valid_before) {
+            throw std::logic_error("MXCore B buffer consumption without valid");
+        }
+
+        if (load) {
+            Row &row = this->rows[this->write_row];
+            if (this->row_bytes < this->beat_bytes) {
+                std::copy_n(beat + this->write_slice * this->row_bytes, this->row_bytes, row.begin());
+                this->full[this->write_row] = true;
+                this->write_row ^= 1;
+                this->write_slice = consume_beat ? 0 : this->write_slice + 1;
+            } else {
+                std::copy_n(beat, this->beat_bytes, row.begin() + this->write_word * this->beat_bytes);
+                if (++this->write_word == this->row_bytes / this->beat_bytes) {
+                    this->write_word = 0;
+                    this->full[this->write_row] = true;
+                    this->write_row ^= 1;
+                }
+            }
+        }
+
+        if (consume_row && ++this->reuse_count == this->reuse) {
+            this->reuse_count = 0;
+            if (++this->scale_count == this->scale_factor) {
+                this->scale_count = 0;
+                this->full[this->read_row] = false;
+                this->read_row ^= 1;
+            }
+        }
+        return consume_beat;
+    }
+
+  private:
+    unsigned beat_bytes = 0;
+    unsigned row_bytes = 0;
+    unsigned reuse = 1;
+    unsigned scale_factor = 1;
+    bool short_matrix = false;
+    std::array<Row, 2> rows;
+    std::array<bool, 2> full{};
+    unsigned write_row = 0, read_row = 0;
+    unsigned write_word = 0, write_slice = 0;
+    unsigned reuse_count = 0, scale_count = 0;
+};
+
+// Clocked control of one RTL hci_core_fifo channel. Queue entries identify
+// requests owned by MXCore; the payload and memory callbacks stay in MXCore.
+struct HciFifo {
+    static constexpr unsigned Depth = 2;
+
+    std::deque<unsigned> requests;
+    std::deque<unsigned> responses;
+    int held_response = -1; // hci_core_fifo's tcdm_initiator_r_valid_q register.
+    int64_t request_popped_at = -1;
+
+    void clear() {
+        requests.clear();
+        responses.clear();
+        held_response = -1;
+        request_popped_at = -1;
+    }
+
+    bool empty() const {
+        return requests.empty() && responses.empty() && held_response < 0;
+    }
+
+    bool request_push_ready(int64_t cycle) const {
+        // A callback can deliver grant before the FSM runs at the same edge.
+        // Reconstruct the old occupancy instead of allowing full/pop bypass.
+        return requests.size() + unsigned(request_popped_at == cycle) < Depth;
+    }
+
+    void push_request(unsigned slot, int64_t cycle) {
+        if (!request_push_ready(cycle)) {
+            throw std::logic_error("MXCore HCI request FIFO overflow");
+        }
+        requests.push_back(slot);
+    }
+
+    void pop_request(unsigned slot, int64_t cycle) {
+        if (requests.empty() || requests.front() != slot) {
+            throw std::logic_error("MXCore HCI request FIFO order mismatch");
+        }
+        requests.pop_front();
+        request_popped_at = cycle;
+    }
+
+    bool can_issue(bool response_valid, bool consumer_ready) const {
+        // hci_core_fifo.sv: req = outgoing.valid & incoming.not_full &
+        // ~(incoming.almost_full & r_valid & ~target.r_ready).
+        return !requests.empty() && responses.size() < Depth &&
+               !(responses.size() == Depth - 1 && response_valid && !consumer_ready);
+    }
+
+    // Advance the incoming FIFO and its response holding register at one edge.
+    // All ready/valid decisions use the old occupancy: a full FIFO cannot push
+    // on the edge that pops it, and a new response cannot bypass an empty FIFO.
+    // Returns the old head accepted by the downstream consumer, or -1.
+    int clock_response(int arrival, bool consumer_ready) {
+        if (arrival >= 0 && held_response >= 0) {
+            throw std::logic_error("MXCore HCI response holding register overflow");
+        }
+        const bool push_ready = responses.size() < Depth;
+        const int source = arrival >= 0 ? arrival : held_response;
+        int popped = -1;
+        if (consumer_ready && !responses.empty()) {
+            popped = int(responses.front());
+            responses.pop_front();
+        }
+        if (source >= 0 && push_ready) {
+            responses.push_back(unsigned(source));
+            held_response = -1;
+        } else if (arrival >= 0) {
+            held_response = arrival;
+        }
+        return popped;
+    }
+};
+
+// The IO interface transfers ownership even on DENIED. A target can opt in
+// to HCI req withdrawal by installing this callback while awaiting grant.
+// Successful withdrawal releases ownership without grant/response callbacks.
+// after_clock_edge=true preserves the last edge's grant/bank side effects
+// before withdrawal. A target that has already accepted must return false
+// and deliver its ordinary response; it clears the callback before grant.
+TcdmRequest::TcdmRequest() : vp::IoReq(0, nullptr, 0, false) {}
+
+void TcdmRequest::prepare() {
+    vp::IoReq::prepare();
+    set_withdraw_callback(nullptr, nullptr);
+}
+
+bool TcdmRequest::try_withdraw(bool after_clock_edge) {
+    if (!this->withdraw_callback ||
+        !this->withdraw_callback(this->withdraw_context, this, after_clock_edge)) {
+        return false;
+    }
+    set_withdraw_callback(nullptr, nullptr);
+    return true;
+}
 
 // Byte streams for geometries that are not constrained by the RTL lane arrays.
 // Each segment is a logical tile replay; its final transfer must not pull bytes
@@ -228,10 +429,12 @@ class MXCore : public vp::Component {
     static void            tcdm_grant(vp::Block *__this, vp::IoReq *req);
 
     int32_t acquire();
-    void    commit(bool start);
-    void    start_next_job();
+    void    commit(bool start, unsigned core);
+    void    start_next_job(bool overlap = false);
     void    launch_job();
-    void    restart_untriggered_sources();
+    void    try_start_job();
+    bool    output_compatible() const;
+    void    discard_input_padding();
     void    soft_clear(uint32_t value);
     bool    clock_soft_clear();
     void    clear_register_file();
@@ -251,7 +454,7 @@ class MXCore : public vp::Component {
     void    process_preload(const uint8_t *beat);
     bool    standalone_can_push() const;
     void    process_standalone(bool clearing = false);
-    void    push_result_row(const std::vector<uint32_t> &row);
+    void    push_result_row(const std::vector<uint32_t> &row, uint64_t owner = 0);
     void    retire_result(std::vector<uint32_t> result, uint8_t flags);
     bool    finished();
 
@@ -331,20 +534,38 @@ class MXCore : public vp::Component {
     uint32_t               fsm_counter = 0;      // Transfers submitted to the TCDM port.
     int64_t                next_bus_cycle = 0;
     int64_t                fsm_updated_at = -1; // Last edge whose FIFO/state updates have settled.
-    int64_t                timer_start = 0; // Job start time in GVSOC picoseconds.
-    int64_t                cycle_start = 0;
-    int64_t                total_runtime = 0; // Accumulated completed-job time in ns.
     uint64_t               num_matmul = 0;
 
     // HWPE job control
     enum class StartupPhase { NONE, COMMITTED, ADDRESS_FIFO };
     StartupPhase startup_phase = StartupPhase::NONE;
     int64_t startup_edge = 0;
+    bool startup_overlap = false;
+    unsigned pending_contexts = 0, pending_contexts_before_edge = 0;
+    std::array<unsigned, 2> context_cores{};
+    bool compute_acknowledged = false;
+    int64_t deferred_ack_at = -1, next_dispatch_at = 0;
+    uint64_t next_output_id = 1, compute_output_id = 0;
+    struct OutputJob {
+        uint64_t id, rows, generated = 0;
+        unsigned core;
+        OutputFormat format;
+        bool quantized, poison, standalone, bf16, repacked;
+        uint32_t z_addr, sz_addr;
+        std::array<uint32_t, 2> total{}, issued{};
+        bool done = false, notify = false;
+        int64_t notify_at = -1, start_cycle = 0;
+    };
+    std::deque<OutputJob> output_jobs;
+    struct StandaloneFrame { uint64_t id, rows, converted = 0; };
+    std::deque<StandaloneFrame> standalone_frames;
+    OutputJob &compute_output() {
+        for (auto &job : output_jobs) if (job.id == compute_output_id) return job;
+        throw std::logic_error("MXCore compute context has no output owner");
+    }
     bool finish_pending = false; // Output event precedes the registered idle state.
     bool compute_done_seen = false;
     bool data_drained = false, scale_drained = false;
-    bool pending_output_event = false;
-    int64_t output_event_latch_at = -1;
     // Streamer clear stops its sources/sinks without resetting HWPE state_q.
     bool streamers_cleared = true;
     uint32_t compute_tile = 0; // HWPE tile_count_q survives a streamer clear.
@@ -386,10 +607,7 @@ class MXCore : public vp::Component {
     std::array<std::array<uint32_t, NB_IO_REGS>, 2> config_banks{};
     unsigned pointer_context = 0, running_context = 0;
     bool slave_triggered = false, slave_working = false;
-    bool replay_untriggered = false; // Nonzero commit leaves counter_pending set.
-    int64_t replay_launch_at = -1, source_enqueue_at = 0, sink_enqueue_at = 0;
-    uint64_t replay_jobs_started = 1, replay_outputs_completed = 0;
-    uint64_t standalone_rows_current = 0;
+    int64_t source_enqueue_at = 0, sink_enqueue_at = 0;
     int64_t running_context_update_at = -1;
     std::array<uint32_t, NB_IO_REGS> &reg_file() { return this->config_banks[this->running_context]; }
     unsigned                         m_size = 0;
@@ -446,7 +664,6 @@ class MXCore : public vp::Component {
     uint64_t compute_count = 0;
     uint64_t retired_count = 0;
     uint64_t expected_rows = 0;
-    uint64_t final_rows = 0;
     uint8_t  status = 0;
     unsigned partial_read_row = 0;
     unsigned partial_write_row = 0;
@@ -484,6 +701,7 @@ class MXCore : public vp::Component {
     std::vector<std::vector<uint32_t>> partial_sum_buffer;
     std::vector<bool>                  partial_sum_valid;
     std::vector<bool>                  partial_sum_final;
+    std::vector<uint64_t>              partial_sum_owner;
     std::deque<Bytes>                  result_buffer;
     std::deque<Bytes>                  result_scale_buffer;
     unsigned                           preload_row = 0;
@@ -506,6 +724,7 @@ class MXCore : public vp::Component {
         unsigned         stream;
         mxcore_req_state state;
         uint64_t epoch;
+        uint64_t owner = 0;
         int64_t  issued_at;
         int64_t  granted_at;
         int64_t available_at;
@@ -641,7 +860,6 @@ void MXCore::reset(bool active) {
         this->clear_engine();
         this->clear_register_file();
         this->offloading_core = 0;
-        this->total_runtime = 0;
         this->num_matmul = 0;
     }
 }
@@ -653,8 +871,10 @@ void MXCore::clear_engine(bool reset_controller) {
     this->pointer_context = this->running_context = 0;
     this->running_context_update_at = -1;
     this->slave_triggered = this->slave_working = false;
-    this->replay_untriggered = false;
-    this->replay_launch_at = -1;
+    this->pending_contexts = 0;
+    this->deferred_ack_at = -1;
+    this->compute_acknowledged = false;
+    this->startup_overlap = false;
     this->source_enqueue_at = this->sink_enqueue_at = 0;
     this->fsm_updated_at = -1;
     this->response_edge_waiting_at = -1;
@@ -667,8 +887,10 @@ void MXCore::clear_engine(bool reset_controller) {
         this->compute_tile = 0;
         this->compute_done_seen = false;
         this->data_drained = this->scale_drained = false;
-        this->pending_output_event = false;
-        this->output_event_latch_at = -1;
+        this->output_jobs.clear();
+        this->standalone_frames.clear();
+        this->compute_output_id = 0;
+        this->next_output_id = 1;
     }
 
     if (this->fsm_event->is_enqueued()) {
@@ -859,9 +1081,8 @@ vp::IoReqStatus MXCore::req(vp::Block *__this, vp::IoReq *req) {
                     return vp::IO_REQ_INVALID;
                 }
 
-                _this->offloading_core = core;
                 try {
-                    _this->commit(value == 0);
+                    _this->commit(value == 0, unsigned(core));
                 } catch (const std::exception &error) {
                     _this->trace.force_warning_no_error("Unsupported MXCore configuration: %s\n",
                                                        error.what());
@@ -928,30 +1149,37 @@ int32_t MXCore::acquire() {
     if (this->job_state == -2) {
         return -2; 
     }
-    if (this->reg_busy.get() || this->startup_phase != StartupPhase::NONE) {
+    if ((this->job_registers_clocked_at == this->clock.get_cycles() ?
+         this->pending_contexts_before_edge : this->pending_contexts) == 2) {
         return -1;
     }
     this->job_state = -2;
     return this->job_id_counter++;
 }
 
-void MXCore::commit(bool start) {
+void MXCore::commit(bool start, unsigned core) {
+    if (this->pending_contexts == 2) throw std::invalid_argument("both MXCore contexts are committed; acquire before submitting");
     this->job_state = 0;
-    const unsigned committed_context = this->pointer_context;
-
-    if (!this->reg_busy.get() && this->startup_phase == StartupPhase::NONE) {
-        this->start_next_job();
-    }
-    if (start) {
-        this->context_status |= 1u << (8 * committed_context);
-    }
+    this->context_cores[this->pointer_context] = core;
+    ++this->pending_contexts;
+    if (start) this->context_status |= 1u << (8 * this->pointer_context);
     this->slave_triggered = this->slave_triggered || start;
-    this->slave_working = this->slave_triggered;
-    this->replay_untriggered = !this->slave_triggered;
+    if (this->slave_triggered) this->slave_working = true;
+    if (!this->reg_busy.get() && this->startup_phase == StartupPhase::NONE && !this->finish_pending)
+        this->start_next_job();
     this->pointer_context ^= 1;
+    this->check_state();
 }
 
-void MXCore::start_next_job() {
+void MXCore::start_next_job(bool overlap) {
+    // Only the input/compute context changes while an older sink drains.
+    // The output FIFO, RAM row ownership and accepted bus transfers stay live.
+    Bytes pending_standalone;
+    if (overlap && this->standalone && this->repack_streams) {
+        auto &bytes = this->repack_streams_inputs[STREAM_C].bytes;
+        pending_standalone.assign(bytes.begin(), bytes.end());
+    }
+    this->offloading_core = this->context_cores[this->running_context];
     this->a_addr = this->reg_file()[0];
     this->b_addr = this->reg_file()[1];
     this->scale_a_addr = this->reg_file()[2];
@@ -1079,57 +1307,66 @@ void MXCore::start_next_job() {
         this->iter_count = compute_chunks * this->reuse;
     }
     this->init_mxcore_meta_data();
-    ++this->epoch;
-    this->fsm_updated_at = -1;
+    if (!overlap) ++this->epoch;
     this->status = 0;
-    this->in_count = this->out_count = this->partial_read_row = this->partial_write_row =
-        this->result_read_row = 0;
+    this->in_count = this->out_count = this->partial_read_row = this->partial_write_row = 0;
     this->expected_rows = uint64_t(this->m_size) * this->n_size / this->npe;
     this->expected_bundles = this->expected_rows * compute_chunks;
-    this->compute_count = 0;
-    this->retired_count = 0;
+    this->compute_count = this->retired_count = 0;
     this->compute_tile = 0;
-    this->replay_launch_at = -1;
-    this->source_enqueue_at = this->sink_enqueue_at = 0;
-    this->replay_jobs_started = 1;
-    this->replay_outputs_completed = this->standalone_rows_current = 0;
-    this->replay_launch_at = -1;
-    this->source_enqueue_at = this->sink_enqueue_at = 0;
-    this->replay_jobs_started = 1;
-    this->replay_outputs_completed = this->standalone_rows_current = 0;
-    this->compute_done_seen = false;
-    this->data_drained = this->scale_drained = false;
-    this->pending_output_event = false;
-    this->output_event_latch_at = -1;
-    this->final_rows = 0;
+    this->compute_done_seen = this->compute_acknowledged = false;
+    this->deferred_ack_at = -1;
+    if (overlap) this->discard_input_padding();
     this->init_input_buffers();
-    this->init_output_buffers();
-    this->partial_sum_buffer.assign(this->standalone ? 0 : this->reuse,
-                                    std::vector<uint32_t>(this->npe));
-    this->partial_sum_valid.assign(this->standalone ? 0 : this->reuse, false);
-    this->partial_sum_final.assign(this->standalone ? 0 : this->reuse, false);
-    this->preload_row = this->preload_word = this->preload_count = this->preload_final_count = 0;
-    this->preload_wait = false; // The controller registers start_job at launch.
+    if (!pending_standalone.empty())
+        this->repack_streams_inputs[STREAM_C].bytes.insert(
+            this->repack_streams_inputs[STREAM_C].bytes.end(), pending_standalone.begin(), pending_standalone.end());
+    if (!overlap) {
+        this->data_drained = this->scale_drained = false;
+        this->result_read_row = 0;
+        this->init_output_buffers();
+        this->partial_sum_buffer.assign(this->standalone ? 0 : this->reuse, std::vector<uint32_t>(this->npe));
+        this->partial_sum_valid.assign(this->standalone ? 0 : this->reuse, false);
+        this->partial_sum_final.assign(this->standalone ? 0 : this->reuse, false);
+        this->partial_sum_owner.assign(this->standalone ? 0 : this->reuse, 0);
+        this->preload_row = this->preload_word = this->preload_count = this->preload_final_count = 0;
+        this->standalone_buffer.clear();
+        this->standalone_frames.clear();
+        this->standalone_push_lane = this->standalone_slice = 0;
+        const unsigned width = this->npe * c_bits / 8;
+        if (this->standalone && !(this->standalone_input_bf16 && width == this->bandwidth))
+            this->standalone_buffer.assign(std::max(1u, width / this->bandwidth), {});
+        this->result_rr_counter = false;
+        for (auto &fifo : this->hci_fifos) fifo.clear();
+        this->sink_enqueue_at = 0;
+    }
+    this->preload_wait = overlap && this->preload;
     this->preload_push_ready = false;
-    this->standalone_push_lane = this->standalone_slice = this->standalone_input_count = 0;
+    this->standalone_input_count = 0;
     this->standalone_input_done = false;
-    this->standalone_buffer.clear();
-    const unsigned standalone_row_bytes = this->npe * c_bits / 8;
-    if (this->standalone && !(this->standalone_input_bf16 && standalone_row_bytes == this->bandwidth)) {
-        this->standalone_buffer.assign(std::max(1u, standalone_row_bytes / this->bandwidth), {});
-    }
-
-    for (auto &stage : this->dotp_result_buffer) {
-        stage.clear();
-    }
-
+    for (auto &stage : this->dotp_result_buffer) stage.clear();
     this->dotp_result_valid.assign(this->pipe_regs, false);
     std::fill(this->dotp_result_status.begin(), this->dotp_result_status.end(), 0);
+    OutputJob output{};
+    output.id = this->next_output_id++;
+    output.rows = this->expected_rows;
+    output.core = this->offloading_core;
+    output.format = this->output_format;
+    output.quantized = this->quantize_mx;
+    output.poison = this->block_poison;
+    output.standalone = this->standalone;
+    output.bf16 = this->standalone_input_bf16;
+    output.repacked = this->repack_streams;
+    output.z_addr = this->z_addr;
+    output.sz_addr = this->scale_z_addr;
+    output.total = {this->stream_total[STREAM_Z], this->stream_total[STREAM_SZ]};
+    output.start_cycle = this->clock.get_cycles() + 1;
+    this->compute_output_id = output.id;
+    this->output_jobs.push_back(output);
+    if (this->standalone) this->standalone_frames.push_back({output.id, output.rows, 0});
     this->trace_compute_state();
-    this->result_rr_counter = false;
-    for (auto &fifo : this->hci_fifos) {
-        fifo.clear();
-    }
+    this->startup_overlap = overlap;
+    this->source_enqueue_at = overlap ? this->clock.get_cycles() + 3 : 0;
     // TRIGGER clocks counter_pending first. MXCoreIdle consumes that pending
     // context at the next edge; busy must not rise inside the MMIO callback.
     this->startup_phase = StartupPhase::COMMITTED;
@@ -1143,8 +1380,6 @@ void MXCore::launch_job() {
     this->reg_busy.set(1);
     this->preload_wait = this->preload;
     this->trace_compute_state();
-    this->timer_start = this->time.get_time();
-    this->cycle_start = this->clock.get_cycles();
     this->trace.msg(vp::TraceLevel::DEBUG,
                     "MXCore start: M=%u K=%u N=%u VS=%u NPE=%u Reuse=%u BW=%uB/cycle "
                     "pipe=%u standalone=%u C=%u-bit\n", this->m_size,
@@ -1152,45 +1387,70 @@ void MXCore::launch_job() {
                     this->pipe_regs, unsigned(this->standalone), this->standalone_input_bf16 ? 16u : 32u);
 }
 
-void MXCore::restart_untriggered_sources() {
-    this->replay_launch_at = -1;
-    ++this->replay_jobs_started;
-    this->compute_count = this->retired_count = 0;
-    this->compute_done_seen = false;
-    this->standalone_rows_current = this->standalone_input_count = 0;
-    this->standalone_input_done = false;
-    this->source_enqueue_at = this->clock.get_cycles() + 2;
-    this->iter_a_addr = this->a_addr;
-    this->iter_b_addr = this->b_addr;
-    this->iter_scale_a_addr = this->scale_a_addr;
-    this->iter_scale_b_addr = this->scale_b_addr;
-    this->iter_preload_addr = this->preload_addr;
-    for (unsigned i : {STREAM_A, STREAM_B, STREAM_SA, STREAM_SB, STREAM_C}) {
-        this->stream_issued[i] = 0;
-        if (this->repack_streams) {
-            this->repack_streams_inputs[i].segment = this->repack_streams_inputs[i].offset = 0;
-        }
+bool MXCore::output_compatible() const {
+    if (this->output_jobs.empty()) return true;
+    const auto &regs = this->config_banks[this->running_context];
+    const uint32_t ctrl = regs[8];
+    const OutputFormat format = ctrl & (1u << 24) ? OutputFormat::BF16 :
+        ctrl & (1u << 23) ? OutputFormat::E5M2 : ctrl & (1u << 22) ? OutputFormat::E4M3 :
+        ctrl & (1u << 21) ? OutputFormat::E2M1 : OutputFormat::FP32;
+    const auto &old = this->output_jobs.front();
+    const bool standalone = (ctrl >> 27) & 1;
+    if (format != old.format || bool((ctrl >> 25) & 1) != old.poison ||
+        standalone != old.standalone || (standalone && bool((ctrl >> 28) & 1) != old.bf16)) return false;
+    const unsigned m = (regs[7] & 1023) ? regs[7] & 1023 : 1024;
+    const unsigned n = (regs[7] >> 22) ? regs[7] >> 22 : 1024;
+    const unsigned k = (regs[7] >> 10) & 4095;
+    const bool fp4 = ((ctrl >> 9) & 15) == unsigned(InputFormat::E2M1);
+    bool repacked = mxcore::needs_repacking(this->vs, this->npe, this->reuse, this->bandwidth,
+        m, k, n, fp4 ? 4 : 8, mxcore::output_bits(format), (ctrl >> 26) & 1, standalone,
+        standalone && ((ctrl >> 28) & 1) ? 16 : 32);
+    repacked = repacked || ((regs[0] | regs[1] | regs[2] | regs[3] | regs[4] | regs[5] | regs[6]) & 3);
+    // The extended byte adapter and RTL lane arrays have different storage
+    // geometry; finish the older context before switching that adapter.
+    return repacked == old.repacked;
+}
+
+void MXCore::discard_input_padding() {
+    for (unsigned channel : {0u, 1u, 2u, 3u, 5u}) {
+        auto &fifo = this->hci_fifos[channel];
+        for (unsigned id : fifo.responses) this->free_req_slot(id);
+        fifo.responses.clear();
+        if (fifo.held_response >= 0) this->free_req_slot(unsigned(fifo.held_response));
+        fifo.held_response = -1;
     }
-    // start_job resets the HWPE tile count; input FIFOs, RAM and the older
-    // output context stay live, exactly as in ComputeAndOutput.
-    this->compute_tile = 0;
-    this->preload_wait = this->preload;
+}
+
+void MXCore::try_start_job() {
+    if (!this->pending_contexts || this->startup_phase != StartupPhase::NONE ||
+        this->running_context_update_at >= 0 || this->finish_pending) return;
+    if (!this->reg_busy.get()) { this->start_next_job(); return; }
+    if (this->streamers_cleared || !this->compute_done_seen ||
+        (!this->compute_acknowledged && this->slave_working) ||
+        this->clock.get_cycles() < this->next_dispatch_at || this->output_jobs.size() >= 2 ||
+        !this->output_compatible()) return;
+    for (unsigned channel : {0u, 1u, 2u, 3u, 5u})
+        if (!this->hci_fifos[channel].requests.empty()) return;
+    this->start_next_job(true);
 }
 
 void MXCore::clock_job_registers() {
     const auto now = this->clock.get_cycles();
-    // pending_evt_q samples the preceding compute event and is independent
-    // of the slave/regfile soft-clear inputs.
-    if (this->output_event_latch_at >= 0 && now >= this->output_event_latch_at) {
-        this->pending_output_event = true;
-        this->output_event_latch_at = -1;
+    this->job_registers_before_edge = {this->finished_count, this->context_status, this->running_job_id};
+    this->pending_contexts_before_edge = this->pending_contexts;
+    this->job_registers_clocked_at = now;
+    for (auto &job : this->output_jobs) {
+        if (job.notify_at >= 0 && now >= job.notify_at) {
+            job.notify = true;
+            job.notify_at = -1;
+        }
     }
+    if (this->slave_triggered && this->pending_contexts && !this->compute_acknowledged)
+        this->slave_working = true;
     if (this->running_context_update_at >= 0 && now >= this->running_context_update_at) {
         this->running_context ^= 1;
         this->running_context_update_at = -1;
     }
-    this->job_registers_before_edge = {this->finished_count, this->context_status, this->running_job_id};
-    this->job_registers_clocked_at = now;
     if (this->running_job_update_at >= 0) {
         if (now >= this->running_job_update_at) {
             ++this->running_job_id;
@@ -1203,6 +1463,11 @@ void MXCore::clock_job_registers() {
 
 void MXCore::complete_compute(bool notify) {
     const auto now = this->clock.get_cycles();
+    auto &output = this->compute_output();
+    this->compute_acknowledged = true;
+    if (this->pending_contexts) --this->pending_contexts;
+    this->next_dispatch_at = now + 1;
+    this->slave_working = false;
     this->context_status &= ~(0xffu << (8 * this->running_context));
     this->running_context_update_at = now + 1;
     // hwpe_ctrl_regfile gives FINISHED accesses priority over true_done.
@@ -1216,9 +1481,9 @@ void MXCore::complete_compute(bool notify) {
     // The slave's event FF gives clear_o priority over true_done, whereas a
     // nonzero soft clear leaves the regfile's FINISHED/RUNNING path enabled.
     if (!notify) return;
-    this->output_event_latch_at = now + 1;
-    if (this->events[this->offloading_core][0].is_bound()) {
-        this->events[this->offloading_core][0].sync(true);
+    output.notify_at = now + 1;
+    if (this->events[output.core][0].is_bound()) {
+        this->events[output.core][0].sync(true);
     }
     this->wave_event_bits |= 1;
     this->wave_events.dump(reinterpret_cast<uint8_t *>(&this->wave_event_bits));
@@ -1226,76 +1491,49 @@ void MXCore::complete_compute(bool notify) {
 }
 
 void MXCore::note_compute_done(bool clearing) {
-    if (!this->compute_done_seen) {
-        this->compute_done_seen = true;
-        if (this->replay_untriggered && !this->streamers_cleared && !clearing) {
-            // ComputeOnly -> Output -> ComputeAndOutput. No slave true_done
-            // means counter_pending stays set and the same context starts again.
-            this->replay_launch_at = this->clock.get_cycles() + 2;
-        }
-        // HWPE state_q still enters Output after a slave clear, but the
-        // cleared slave no longer asserts true_done for that context.
-        if (!this->streamers_cleared && this->slave_working) {
-            this->complete_compute(!clearing);
-            this->slave_working = false;
-        }
+    if (this->compute_done_seen) return;
+    this->compute_done_seen = true;
+    auto &output = this->compute_output();
+    output.done = true;
+    this->next_dispatch_at = this->clock.get_cycles() + 1;
+    if (!this->streamers_cleared && this->slave_working) {
+        if (this->output_jobs.front().id == output.id) this->complete_compute(!clearing);
+        // ComputeAndOutput retains compute_pending until the older sink has
+        // latched its successor. The context is not free before that ack.
     }
 }
 
 void MXCore::finish_job() {
-    // RTL stream_clear discards later responses after job_done. An accepted
-    // posted write can still be owned by memory: retain its slot until callback,
-    // but keep its late response out of the next job's HCI FIFOs.
-    ++this->epoch;
-    const int64_t period_clk = this->clock.get_cycles() - this->cycle_start;
-    const int64_t period_ns = (this->time.get_time() - this->timer_start) / 1000;
-    this->total_runtime += period_ns;
+    const OutputJob output = this->output_jobs.front();
+    this->output_jobs.pop_front();
     ++this->num_matmul;
-    // RTL job_done/evt[1] is combinational in Output. state_q returns to idle
-    // at the following edge, so busy remains asserted for this event cycle.
-    this->finish_pending = true;
-    this->trace.msg(vp::TraceLevel::INFO,
-                    "MXCore finished: %lld cycles, %lld ns, %llu bundles, status=0x%02x, "
-                    "total=%lld ns, GEMM=%llu\n",
-                    (long long)period_clk, (long long)period_ns, (unsigned long long)this->compute_count,
-                    unsigned(this->status), (long long)this->total_runtime,
-                    (unsigned long long)this->num_matmul);
-    this->check_state(); 
-    const unsigned core = this->offloading_core;
-
-    if (this->pending_output_event && this->events[core][1].is_bound()) {
-        this->events[core][1].sync(true);
-    }
-    if (this->pending_output_event) {
+    const auto cycles = this->clock.get_cycles() - output.start_cycle;
+    this->trace.msg(vp::TraceLevel::INFO, "MXCore output %llu finished after %lld cycles\n",
+                    (unsigned long long)output.id, (long long)cycles);
+    if (output.notify) {
+        if (this->events[output.core][1].is_bound()) this->events[output.core][1].sync(true);
+        if (this->done.is_bound()) this->done.sync(true);
         this->wave_event_bits |= 2;
         this->wave_events.dump(reinterpret_cast<uint8_t *>(&this->wave_event_bits));
         this->event_pending = true;
     }
-
-    if (this->pending_output_event && this->done.is_bound()) {
-        this->done.sync(true);
+    if (!this->output_jobs.empty()) {
+        this->data_drained = this->scale_drained = false;
+        this->output_slice.fill(0);
+        this->sink_enqueue_at = this->clock.get_cycles() + 3;
+        if (this->compute_done_seen && !this->compute_acknowledged && this->slave_working)
+            this->deferred_ack_at = this->clock.get_cycles() + 1;
+    } else {
+        // Only the last output causes stream_clear. Intermediate outputs must
+        // retain the next job's requests, response ownership and RAM contents.
+        ++this->epoch;
+        this->finish_pending = true;
     }
-    this->pending_output_event = false;
+    this->check_state();
 }
 
 void MXCore::check_completion() {
-    if (this->reg_busy.get() && !this->finish_pending && this->finished()) {
-        if (this->replay_untriggered) {
-            ++this->replay_outputs_completed;
-            this->data_drained = this->scale_drained = false;
-            this->final_rows -= this->expected_rows;
-            this->stream_issued[STREAM_Z] = this->stream_issued[STREAM_SZ] = 0;
-            this->iter_z_addr = this->z_addr;
-            this->iter_scale_z_addr = this->scale_z_addr;
-            // latch_output -> arm_output_q -> address FIFO -> outgoing FIFO.
-            this->sink_enqueue_at = this->clock.get_cycles() + 3;
-            if (this->replay_launch_at >= 0)
-                this->replay_launch_at = std::max(this->replay_launch_at, this->clock.get_cycles() + 3);
-            this->check_state();
-        } else {
-            this->finish_job();
-        }
-    }
+    if (this->reg_busy.get() && !this->finish_pending && this->finished()) this->finish_job();
 }
 
 void MXCore::init_flexible_meta_data() {
@@ -1496,6 +1734,9 @@ int MXCore::response_arrival(unsigned channel) {
 }
 
 bool MXCore::response_consumer_ready(unsigned channel) const {
+    const auto &responses = this->hci_fifos[channel].responses;
+    if ((channel < NB_INPUT_STREAMS || channel == hci_channel(STREAM_C)) && !responses.empty() &&
+        this->req_slots[responses.front()].owner != this->compute_output_id) return true;
     return channel < NB_INPUT_STREAMS ? this->input_push_ready[channel]
            : channel == hci_channel(STREAM_C) ? this->preload_push_ready : true;
 }
@@ -1514,6 +1755,7 @@ unsigned MXCore::alloc_req_slot(unsigned stream) {
     slot.granted_at = -1;
     slot.stream = stream;
     slot.epoch = this->epoch;
+    slot.owner = stream == STREAM_Z || stream == STREAM_SZ ? this->output_jobs.front().id : this->compute_output_id;
     slot.available_at = this->clock.get_cycles() + 1;
     slot.response_traced = false;
     slot.req->prepare();
@@ -1747,7 +1989,8 @@ void MXCore::process_responses() {
     for (unsigned channel = 0; channel < NB_TCDM_CHANNELS; ++channel) {
         if (!this->repack_streams && (channel == STREAM_B || channel == STREAM_SB)) {
             const auto &responses = this->hci_fifos[channel].responses;
-            const uint8_t *beat = responses.empty() ? nullptr : this->req_slots[responses.front()].buf;
+            const uint8_t *beat = responses.empty() || this->req_slots[responses.front()].owner != this->compute_output_id ?
+                nullptr : this->req_slots[responses.front()].buf;
             auto &buffer = channel == STREAM_B ? this->b_buffer : this->scale_b_buffer;
             // A slice can be stored even while upstream ready is low. Keep the
             // HCI head until the last slice; newly arriving data cannot bypass.
@@ -1768,7 +2011,9 @@ void MXCore::process_responses() {
         }
         ReqSlot &slot = this->req_slots[popped];
         const unsigned stream = slot.stream;
-        if (this->repack_streams && (stream < NB_INPUT_STREAMS || stream == STREAM_C)) {
+        if ((stream < NB_INPUT_STREAMS || stream == STREAM_C) && slot.owner != this->compute_output_id) {
+            // Discard padding from a completed input context, not a later job.
+        } else if (this->repack_streams && (stream < NB_INPUT_STREAMS || stream == STREAM_C)) {
             this->repack_streams_inputs[stream].push(slot.buf, unsigned(slot.req->get_size()));
         } else if (stream == STREAM_A || stream == STREAM_SA) {
             this->process_iter_instruction(slot.buf, stream);
@@ -1818,7 +2063,12 @@ void MXCore::trace_responses() {
     }
 }
 
-void MXCore::push_result_row(const std::vector<uint32_t> &last) {
+void MXCore::push_result_row(const std::vector<uint32_t> &last, uint64_t owner) {
+    if (!owner) owner = this->compute_output_id;
+    auto found = std::find_if(this->output_jobs.begin(), this->output_jobs.end(),
+        [owner](const OutputJob &job) { return job.id == owner; });
+    if (found == this->output_jobs.end()) throw std::logic_error("result row lost its output context");
+    ++found->generated;
     Bytes values, scales;
 
     if (this->quantize_mx) {
@@ -1846,8 +2096,6 @@ void MXCore::push_result_row(const std::vector<uint32_t> &last) {
     }
 
     this->output_push(0, std::move(values));
-    ++this->final_rows;
-    if (this->standalone) ++this->standalone_rows_current;
     trace_pulse(this->wave_result_fire);
 }
 
@@ -1883,6 +2131,7 @@ void MXCore::retire_result(std::vector<uint32_t> result, uint8_t flags) {
     const unsigned row = this->partial_write_row;
     this->partial_sum_buffer[row] = std::move(result);
     this->partial_sum_valid[row] = true;
+    this->partial_sum_owner[row] = this->compute_output_id;
     this->partial_sum_final[row] = this->out_count + this->reuse >= this->iter_count;
     this->status |= flags;
     this->partial_write_row = (row + 1) % this->reuse;
@@ -1932,7 +2181,7 @@ bool MXCore::standalone_can_push() const {
     const unsigned row_bytes = this->npe * (this->standalone_input_bf16 ? 2u : 4u);
     if (this->standalone_input_bf16 && row_bytes == this->bandwidth) {
         // gen_bf16_direct connects HCI ready to the quantizer without a FIFO.
-        return this->standalone_rows_current < this->expected_rows && this->result_ready();
+        return !this->standalone_frames.empty() && this->result_ready();
     }
     return this->standalone_buffer[this->standalone_push_lane].size() < STREAM_FIFO_DEPTH;
 }
@@ -1941,7 +2190,7 @@ void MXCore::process_standalone(bool clearing) {
     if (this->repack_streams) {
         const unsigned width = this->npe * (this->standalone_input_bf16 ? 2 : 4);
         auto &input = this->repack_streams_inputs[STREAM_C];
-        if (this->standalone_rows_current < this->expected_rows && input.valid(width) && this->result_ready()) {
+        if (!this->standalone_frames.empty() && input.valid(width) && this->result_ready()) {
             auto bytes = input.peek(width);
             std::vector<uint32_t> row(this->npe, 0);
             const unsigned element_bytes = this->standalone_input_bf16 ? 2 : 4;
@@ -1950,8 +2199,14 @@ void MXCore::process_standalone(bool clearing) {
                 if (this->standalone_input_bf16) row[i] <<= 16;
             }
             input.pop(width);
-            this->push_result_row(row);
-            if (this->standalone_rows_current == this->expected_rows) this->note_compute_done(clearing);
+            auto &frame = this->standalone_frames.front();
+            const auto owner = frame.id;
+            const bool last = ++frame.converted == frame.rows;
+            this->push_result_row(row, owner);
+            if (last) {
+                this->standalone_frames.pop_front();
+                if (owner == this->compute_output_id) this->note_compute_done(clearing);
+            }
         }
         return;
     }
@@ -1973,7 +2228,7 @@ void MXCore::process_standalone(bool clearing) {
         direct ? input_data != nullptr
                : std::all_of(this->standalone_buffer.begin(), this->standalone_buffer.end(),
                              [](const std::deque<Bytes> &lane) { return !lane.empty(); });
-    const bool row_fire = valid && this->standalone_rows_current < this->expected_rows && this->result_ready();
+    const bool row_fire = valid && !this->standalone_frames.empty() && this->result_ready();
 
     if (row_fire) {
         std::vector<uint32_t> row(this->npe);
@@ -1988,7 +2243,11 @@ void MXCore::process_standalone(bool clearing) {
             // BF16 widening is a bit concatenation, including NaN payloads.
             row[i] = this->standalone_input_bf16 ? value << 16 : value;
         }
-        this->push_result_row(row);
+        auto &frame = this->standalone_frames.front();
+        const auto owner = frame.id;
+        const bool last = ++frame.converted == frame.rows;
+        this->push_result_row(row, owner);
+        if (last) this->standalone_frames.pop_front();
 
         if (direct) {
             ++this->standalone_input_count;
@@ -2071,7 +2330,7 @@ void MXCore::process_compute(bool clearing) {
     
     if (drain) {
         // Read old RAM contents before either write port updates this edge.
-        this->push_result_row(this->partial_sum_buffer[result_row]);
+        this->push_result_row(this->partial_sum_buffer[result_row], this->partial_sum_owner[result_row]);
     }
 
     bool                  compute_valid = false;
@@ -2204,12 +2463,11 @@ bool MXCore::next_iteration(bool count_in, bool count_out) {
 }
 
 bool MXCore::finished() {
-    // mxcore_hwpe_ctrl.output_done depends on the retained sink-done flags
-    // and HCI FIFO emptiness. Clearing buffers must not erase those flags.
-    return (this->compute_done_seen || this->replay_untriggered) &&
-           this->data_drained && (!this->quantize_mx || this->scale_drained) &&
-           std::all_of(this->hci_fifos.begin(), this->hci_fifos.end(),
-                       [](const mxcore::HciFifo &fifo) { return fifo.empty(); });
+    return !this->output_jobs.empty() && this->output_jobs.front().done &&
+           this->data_drained && (!this->output_jobs.front().quantized || this->scale_drained) &&
+           // flags_fifo_o is wired only to i_tcdm_result_fifo (Z/SZ mux).
+           // A following compute context may still have input responses queued.
+           this->hci_fifos[hci_channel(STREAM_Z)].empty();
 }
 
 void MXCore::check_state() {
@@ -2252,11 +2510,18 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
     if (_this->event_pending || _this->sw_evt) {
         _this->clear_events();
     }
+    // Clear the preceding pulse before raising a deferred true_done. Raising
+    // it in clock_job_registers would clear the new event on this same edge.
+    if (_this->deferred_ack_at >= 0 && now >= _this->deferred_ack_at) {
+        _this->deferred_ack_at = -1;
+        if (_this->slave_working && !_this->streamers_cleared) _this->complete_compute();
+    }
 
     if (_this->finish_pending) {
         _this->finish_pending = false;
         _this->reg_fsm_state.set(IDLE);
         _this->reg_busy.set(0);
+        _this->try_start_job();
         return;
     }
 
@@ -2266,11 +2531,7 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
         return;
     }
 
-    if (_this->replay_untriggered && _this->replay_launch_at >= 0 &&
-        _this->clock.get_cycles() >= _this->replay_launch_at &&
-        _this->replay_jobs_started - _this->replay_outputs_completed < 2) {
-        _this->restart_untriggered_sources();
-    }
+    _this->try_start_job();
     if (_this->startup_phase != StartupPhase::NONE) {
         const auto now = _this->clock.get_cycles();
         if (now >= _this->startup_edge) {
@@ -2291,7 +2552,7 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
             }
         }
         _this->check_state();
-        return;
+        if (!_this->startup_overlap) return;
     }
     
     if (_this->reg_fsm_state.get() == IDLE || _this->streamers_cleared) {
@@ -2320,7 +2581,7 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
                                    ? _this->standalone_can_push()
                                    : _this->preload_can_push();
     
-    const bool final = _this->final_rows >= _this->expected_rows;
+    const bool final = !_this->output_jobs.empty() && _this->output_jobs.front().generated >= _this->output_jobs.front().rows;
     const bool z = !_this->stream_done(STREAM_Z) && _this->output_valid(0, final);
     const bool sz = !_this->stream_done(STREAM_SZ) && _this->output_valid(1, final);
     
@@ -2366,6 +2627,12 @@ uint32_t MXCore::next_addr(unsigned stream) {
     if (this->repack_streams && (stream < NB_INPUT_STREAMS || stream == STREAM_C)) {
         ++this->stream_issued[stream];
         return this->repack_streams_inputs[stream].next(this->bandwidth);
+    }
+    if (stream == STREAM_Z || stream == STREAM_SZ) {
+        auto &job = this->output_jobs.front();
+        const unsigned output = stream == STREAM_SZ;
+        const uint32_t base = output ? job.sz_addr : job.z_addr;
+        return base + job.issued[output]++ * this->bandwidth;
     }
     const uint32_t count = this->stream_issued[stream] + 1;
     const bool     more = count < this->stream_total[stream];
@@ -2456,6 +2723,9 @@ uint32_t MXCore::next_addr(unsigned stream) {
 }
 
 bool MXCore::stream_done(unsigned stream) const {
+    if (stream == STREAM_Z || stream == STREAM_SZ)
+        return this->output_jobs.empty() || this->output_jobs.front().issued[stream == STREAM_SZ] ==
+               this->output_jobs.front().total[stream == STREAM_SZ];
     return this->stream_issued[stream] == this->stream_total[stream];
 }
 
@@ -2711,9 +2981,8 @@ unsigned MXCore::output_peek(unsigned output, uint8_t *data) const {
         return beat;
     }
     
-    const unsigned stream = output ? STREAM_SZ : STREAM_Z;
-    const uint64_t remaining = this->expected_rows * row_bytes -
-                               uint64_t(this->stream_issued[stream]) * beat;
+    const uint64_t remaining = this->output_jobs.front().rows * row_bytes -
+                               uint64_t(this->output_jobs.front().issued[output]) * beat;
     const unsigned count = row_bytes >= beat ? 1 :
         std::min<uint64_t>(std::min<std::size_t>(lanes, rows.size()), remaining / row_bytes);
     for (unsigned i = 0; i < count; ++i) {
@@ -2736,10 +3005,10 @@ void MXCore::output_pop(unsigned output) {
         slice = 0;
     }
     
-    const unsigned stream = output ? STREAM_SZ : STREAM_Z;
-    const uint64_t remaining = this->expected_rows * row_bytes -
-                               uint64_t(this->stream_issued[stream]) * beat;
-    const unsigned count = std::min<uint64_t>(std::min<std::size_t>(lanes, rows.size()), remaining / row_bytes);
+    const uint64_t remaining = this->output_jobs.front().rows * row_bytes -
+                               uint64_t(this->output_jobs.front().issued[output]) * beat;
+    const unsigned count = row_bytes >= beat ? 1 :
+        std::min<uint64_t>(std::min<std::size_t>(lanes, rows.size()), remaining / row_bytes);
     for (unsigned i = 0; i < count; ++i) {
         rows.pop_front();
     }

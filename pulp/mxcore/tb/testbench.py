@@ -1,10 +1,18 @@
 from pathlib import Path
 import math
+import json
 import gvsoc.systree
 from gvrun.parameter import TargetParameter
 
 
 class Testbench(gvsoc.systree.Component):
+    """Run one job, or submit a JSON ``jobs_file`` through the MMIO queue.
+
+    A list (or {"jobs": [...]}) contains memory_file, golden_file, m, k, n
+    and optional input/output/preload/standalone/standalone_input per job.
+    Paths are relative to the JSON file. VS/NPE/REUSE remain shared hardware
+    parameters. Each job gets separate memory and is checked on its output IRQ.
+    """
 
     def __init__(self, parent, name, m, k, n, vs, reuse, npe):
         super().__init__(parent, name)
@@ -64,6 +72,38 @@ class Testbench(gvsoc.systree.Component):
                                  no_stalls=no_stalls, stall_probability=stall_probability, stall_seed=stall_seed,
                                  grant_file=str(Path(grant_file).resolve()) if grant_file else '',
                                  m=m, k=k, n=n, vector_size=vs, reuse=reuse, npe=npe))
+
+        jobs_file = TargetParameter(self, name='jobs_file', value='',
+                                    description='Optional JSON job list; DUT uses its ordinary MMIO queue').get_value()
+        jobs = []
+        if jobs_file:
+            path = Path(jobs_file).expanduser().resolve()
+            content = json.loads(path.read_text())
+            entries = content.get('jobs') if isinstance(content, dict) else content
+            if not isinstance(entries, list) or not 1 <= len(entries) <= 1024:
+                raise ValueError('jobs_file must contain 1..1024 jobs')
+            for entry in entries:
+                if any(entry.get(key, value) != value for key, value in [('vs', vs), ('npe', npe), ('reuse', reuse)]):
+                    raise ValueError('VS/NPE/REUSE are hardware parameters shared by all jobs')
+                def data_file(key):
+                    value = Path(entry[key]).expanduser()
+                    return str((value if value.is_absolute() else path.parent / value).resolve())
+                kind = entry.get('standalone_input', 'fp32').lower()
+                if kind not in ('fp32', 'bf16'):
+                    raise ValueError('invalid standalone input format')
+                for flag in ('preload', 'standalone'):
+                    if entry.get(flag, 0) not in (0, 1):
+                        raise ValueError('job ' + flag + ' must be 0 or 1')
+                job = dict(input_file=data_file('memory_file'), golden_file=data_file('golden_file'),
+                           m=entry['m'], k=entry['k'], n=entry['n'], vector_size=vs, npe=npe, reuse=reuse,
+                           input_format=entry.get('input', 'fp8'), output_format=entry.get('output', 'fp32'),
+                           preload=entry.get('preload', 0), standalone=entry.get('standalone', 0),
+                           standalone_input_bits=16 if kind == 'bf16' else 32,
+                           trigger_value=entry.get('trigger_value', 0))
+                job.update(self.get_format_config(job['input_format'], job['output_format']))
+                jobs.append(job)
+            self.add_properties(jobs[0])
+        self.add_properties(dict(jobs=jobs))
 
     @staticmethod
     def get_format_config(input_format: str, output_format: str) -> dict:
