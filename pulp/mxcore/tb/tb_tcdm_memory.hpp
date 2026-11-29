@@ -19,9 +19,10 @@ struct MemoryBeat {
     uint64_t address = 0;
     unsigned size = 0;
     bool write = false;
+    bool byte_addressed = false; // Flexible mode permits byte-aligned tail/replay transfers.
     std::array<uint8_t, BeatBytes> data{};
 
-    uint64_t word_address() const { return address & ~uint64_t(BankBytes - 1); }
+    uint64_t word_address() const { return byte_addressed ? address : address & ~uint64_t(BankBytes - 1); }
 
     bool valid(std::size_t memory_size) const {
         const uint64_t base = word_address();

@@ -4,6 +4,8 @@
 #include <vp/register.hpp>
 #include <vp/time/time_event.hpp>
 #include "tb_tcdm_memory.hpp"
+#include "pulp/mxcore/b_buffer.hpp"
+#include "pulp/mxcore/tcdm_request.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -48,7 +50,7 @@ public:
         VS = get_js_config()->get_child_int("vector_size");
         Reuse = get_js_config()->get_child_int("reuse");
         NPE = get_js_config()->get_child_int("npe");
-        if (M > 1023 || K > 4095 || N > 1023)
+        if (M > 1024 || K > 4095 || N > 1024)
             throw std::invalid_argument("M/K/N cannot be encoded in the 10/12/10-bit register fields");
         const unsigned input_bits = get_js_config()->get_child_int("input_bits");
         const unsigned input_block = get_js_config()->get_child_int("input_block_size");
@@ -62,18 +64,22 @@ public:
         const unsigned compute_chunks = K / elements_per_dotp;
         const unsigned sa_vec_per_block = std::min(32u / VS, compute_chunks);
         result_bits = get_js_config()->get_child_int("result_bits");
+        repack_streams = mxcore::needs_repacking(VS, NPE, Reuse, Bandwidth, M, K, N, input_bits,
+            result_bits, preload, standalone, standalone_input_bits);
         b_base = standalone ? ABase : ABase + M * K * input_bits / 8;
         scale_a_base = standalone ? ABase : b_base + K * N * input_bits / 8;
         scale_b_base = standalone ? ABase : scale_a_base + M * inner_blocks;
         result_base = standalone ? ABase : scale_b_base + N * inner_blocks;
-        scale_bytes = result_bits <= 8 ? M * N / 32 : 0;
+        scale_bytes = result_bits <= 8 ? M * (N / NPE) * ((NPE + 31) / 32) : 0;
         result_bytes = M * N * result_bits / 8;
         c_input_bytes = standalone ? M * N * standalone_input_bits / 8 : preload ? M * N * 4 : 0;
         scale_base = result_base + ((preload || standalone) ? c_input_bytes : result_bytes);
+        repack_streams = repack_streams ||
+            ((ABase | b_base | scale_a_base | scale_b_base | result_base | scale_base) & 3);
         memory.resize(std::max(scale_base + scale_bytes, result_base + result_bytes) + Bandwidth);
 
         registers = {ABase, b_base, scale_a_base, scale_b_base, result_base, result_base, scale_base,
-                     (N << 22) | (K << 10) | M,
+                     ((N & 1023u) << 22) | (K << 10) | (M & 1023u),
                      input_control | (19u << 3) | output_control | (uint32_t(preload) << 26) |
                          (uint32_t(standalone) << 27) |
                          (uint32_t(standalone && standalone_input_bits == 16) << 28),
@@ -81,7 +87,7 @@ public:
                          ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u),
                      Reuse * VS * input_bits, NPE * VS * input_bits,
                      Reuse * NPE * (standalone ? standalone_input_bits : 32),
-                     Reuse * NPE * result_bits, Reuse * (NPE / 32) * 8, Reuse * compute_chunks};
+                     Reuse * NPE * result_bits, Reuse * ((NPE + 31) / 32) * 8, Reuse * compute_chunks};
 
         memory_port.set_req_meth(access);
         completion.set_sync_meth(completed);
@@ -198,6 +204,7 @@ private:
     std::deque<MemoryResponse> memory_responses;
     bool preload = false;
     bool standalone = false;
+    bool repack_streams = false;
     unsigned standalone_input_bits = 32;
     unsigned c_input_bytes = 0;
     std::array<uint32_t, 16> registers{};
@@ -644,6 +651,7 @@ private:
         auto &self = *static_cast<MXCoreTestbench *>(block);
         mxcore::tb::MemoryBeat beat;
         beat.address = request->get_addr();
+        beat.byte_addressed = self.repack_streams;
         const uint64_t size = request->get_size();
         if (!size || size > Bandwidth || !request->get_data()) return vp::IO_REQ_INVALID;
         beat.size = unsigned(size);
@@ -652,10 +660,41 @@ private:
             return vp::IO_REQ_INVALID;
         if (beat.write) std::copy_n(request->get_data(), beat.size, beat.data.begin());
         self.memory_requests.push_back({request, std::move(beat)});
+        static_cast<mxcore::TcdmRequest *>(request)->set_withdraw_callback(withdraw_memory_request, &self);
         if (!self.memory_event.is_enqueued()) self.memory_event.enqueue(0);
         // Bank acceptance happens in memory_step, after the issuing callback.
         // Retain the original request and later deliver grant, then response.
         return vp::IO_REQ_DENIED;
+    }
+
+    static void grant_memory_request(MXCoreTestbench &self, int64_t now) {
+        if (!self.memory_requests.empty() && self.last_memory_attempt != now) {
+            self.last_memory_attempt = now;
+            auto &transfer = self.memory_requests.front();
+            const bool granted = transfer.cancelled || transfer.beat.accept(self.memory, self.bank_grants(now));
+            if (granted) {
+                vp::IoReq *request = transfer.request;
+                self.memory_responses.push_back({std::move(transfer), now + 1});
+                self.memory_requests.pop_front();
+                static_cast<mxcore::TcdmRequest *>(request)->set_withdraw_callback(nullptr, nullptr);
+                // Grants are ANDed within one cycle, never accumulated across cycles.
+                request->get_resp_port()->grant(request);
+            }
+        }
+    }
+
+    static bool withdraw_memory_request(void *context, vp::IoReq *request, bool after_clock_edge) {
+        auto &self = *static_cast<MXCoreTestbench *>(context);
+        // req remains asserted before a synchronous clear edge. Preserve a
+        // same-edge grant (and any partial bank writes) before withdrawing it.
+        if (after_clock_edge) grant_memory_request(self, self.clock.get_cycles());
+        const auto found = std::find_if(self.memory_requests.begin(), self.memory_requests.end(),
+                                       [request](const MemoryRequest &transfer) {
+                                           return transfer.request == request;
+                                       });
+        if (found == self.memory_requests.end()) return false; // Already accepted.
+        self.memory_requests.erase(found);
+        return true;
     }
 
     static void memory_step(vp::Block *block, vp::ClockEvent *) {
@@ -672,18 +711,7 @@ private:
             transfer.request->get_resp_port()->resp(transfer.request);
         }
 
-        if (!self.memory_requests.empty() && self.last_memory_attempt != now) {
-            self.last_memory_attempt = now;
-            auto &transfer = self.memory_requests.front();
-            const bool granted = transfer.cancelled || transfer.beat.accept(self.memory, self.bank_grants(now));
-            if (granted) {
-                vp::IoReq *request = transfer.request;
-                self.memory_responses.push_back({std::move(transfer), now + 1});
-                self.memory_requests.pop_front();
-                // Grants are ANDed within one cycle, never accumulated across cycles.
-                request->get_resp_port()->grant(request);
-            }
-        }
+        grant_memory_request(self, now);
         if (!self.memory_requests.empty() || !self.memory_responses.empty()) self.memory_event.enqueue(1);
     }
 

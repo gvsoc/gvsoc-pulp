@@ -4,6 +4,10 @@ import gvsoc.systree
 class MXCore(gvsoc.systree.Component):
     """MXCore controller, input buffers, compute engine and result buffers.
 
+    Existing RTL geometries keep their original lane/FIFO timing. Other
+    supported geometries automatically repack byte streams; their timing is
+    exploratory. No additional mode parameter is required.
+
     Parameters
     ----------
     parent: gvsoc.systree.Component
@@ -12,11 +16,13 @@ class MXCore(gvsoc.systree.Component):
         Instance name within the parent.
     vector_size: int
         Hardware byte lanes (VS): VS FP8 pairs or 2*VS packed FP4 pairs.
-        The current gwaihir FP4 path requires VS=32.
+        Powers of two in [2,1024]. FP4 packs two elements per byte.
+        Larger vectors retain one independent E8M0 scale per 32 input bytes.
     npe: int
-        Number of dot products issued in parallel.
+        Number of dot products issued in parallel, a power of two in [2,1024].
+        NPE<32 quantizes a zero-padded block and emits only valid elements.
     reuse: int
-        Number of rows sharing B inputs and partial-sum storage.
+        Rows sharing B inputs and partial sums, a power of two in [2,1024].
     num_pipe_regs: int
         Must be four, matching the fixed pipeline in fpnew_mxdotp_multi_opt.
     tcdm_bank_width: int
@@ -53,8 +59,8 @@ class MXCore(gvsoc.systree.Component):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f'MXCore {key} must be an integer')
             
-        for key, low, high in [('vector_size', 2, 32), ('npe', 32, 512),
-                               ('reuse', 2, 512), ('tcdm_bank_width', 1, 512),
+        for key, low, high in [('vector_size', 2, 1024), ('npe', 2, 1024),
+                               ('reuse', 2, 1024), ('tcdm_bank_width', 1, 512),
                                ('tcdm_bank_number', 1, 512)]:
             value = properties[key]
             if not low <= value <= high or value & (value-1):
@@ -62,8 +68,8 @@ class MXCore(gvsoc.systree.Component):
         
         bandwidth = tcdm_bank_width * tcdm_bank_number
         
-        if not max(4, vector_size) <= bandwidth <= 512:
-            raise ValueError('MXCore TCDM bandwidth must cover one VS vector and be at most 512 bytes')
+        if not 4 <= bandwidth <= 512:
+            raise ValueError('MXCore TCDM bandwidth must be in [4,512] bytes')
         
         if num_pipe_regs != 4:
             raise ValueError('MXCore num_pipe_regs must be 4 to match fpnew_mxdotp_multi_opt')
@@ -98,8 +104,11 @@ class MXCore(gvsoc.systree.Component):
     def o_TCDM(self, itf: gvsoc.systree.SlaveItf):
         """Bind the wide memory request port (vp::IoMaster).
 
-        Reads and writes share this port. The connected memory system supplies
-        contention, latency, duration and asynchronous responses.
+        Reads and writes share this port. Contention may delay grant, but the
+        default RTL r_id filter requires a response one cycle after grant.
+        Synchronous IO targets may report latency 0 or 1 (both become one HCI
+        cycle); asynchronous targets must callback on that next edge. Longer,
+        early or missing responses are rejected instead of being misrouted.
         """
         self.itf_bind('tcdm', itf, signature='io')
 
