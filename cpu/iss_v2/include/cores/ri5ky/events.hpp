@@ -20,9 +20,12 @@ public:
     // Resources of the instructions executed by the FPU (resource_id of
     // their decoder items, set by Ri5ky::start), on the same FPU: any of
     // them, and the FP32 add / mul / FMA, whose result comes fp32_latency
-    // cycles later
+    // cycles later; and the divides / square roots, on the divide /
+    // square-root unit: FP32 and the smaller formats
     static constexpr int RESOURCE_FPU = 0;
     static constexpr int RESOURCE_FPU_FP32 = 1;
+    static constexpr int RESOURCE_DIVSQRT = 2;
+    static constexpr int RESOURCE_DIVSQRT_SMALL = 3;
 
     inline void event_cycle_enable();
     inline void event_cycle_disable();

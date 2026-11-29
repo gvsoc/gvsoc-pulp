@@ -13,19 +13,35 @@ void Ri5kyEvents::start()
     Events::start();
 
     // The FPU of the core: one of the nb_fpu FPUs of the parent component
-    // (the cluster), core hart_id on FPU hart_id % nb_fpu, which accepts one
-    // instruction per cycle, as in the v1 core, or a private one. The FP32
-    // add / mul / FMA results leave its pipeline registers fp32_latency
-    // cycles later.
+    // (the cluster), core hart_id on FPU fpu_id, by default hart_id % nb_fpu,
+    // which accepts one instruction per cycle, as in the v1 core, or a
+    // private one. The FP32 add / mul / FMA results leave its pipeline
+    // registers fp32_latency cycles later.
     const Ri5kyConfig *config = this->iss.get_tree_config<Ri5kyConfig>();
     bool shared = config->nb_fpu > 0;
-    std::string scope = shared ? this->iss.get_parent()->get_path() : this->iss.get_path();
+    std::string parent = this->iss.get_parent()->get_path();
+    std::string scope = shared ? parent : this->iss.get_path();
     int nb_fpu = shared ? config->nb_fpu : 1;
-    int fpu = shared ? config->hart_id % config->nb_fpu : 0;
+    int fpu = !shared ? 0 : config->fpu_id >= 0 ? config->fpu_id :
+        config->hart_id % config->nb_fpu;
     int bandwidth = shared ? 1 : 0;
     this->iss.resources.bind(RESOURCE_FPU, scope, "fpu", nb_fpu, fpu, bandwidth, 0);
     this->iss.resources.bind(RESOURCE_FPU_FP32, scope, "fpu", nb_fpu, fpu, bandwidth,
         config->fp32_latency);
+
+    // The divide / square-root unit, one for all the cores of the parent
+    // component: iterative, it takes a new FP32 operation divsqrt_bandwidth
+    // cycles after the previous one, and the core waits for the result,
+    // divsqrt_stall cycles after the instruction; divsqrt_small_* for the
+    // smaller formats. Without it the divides cost nothing more than another
+    // FP instruction.
+    if (config->divsqrt_bandwidth > 0)
+    {
+        this->iss.resources.bind(RESOURCE_DIVSQRT, parent, "divsqrt", 1, 0,
+            config->divsqrt_bandwidth, 0, config->divsqrt_stall);
+        this->iss.resources.bind(RESOURCE_DIVSQRT_SMALL, parent, "divsqrt", 1, 0,
+            config->divsqrt_small_bandwidth, 0, config->divsqrt_small_stall);
+    }
 }
 
 void Ri5kyEvents::reset(bool active)

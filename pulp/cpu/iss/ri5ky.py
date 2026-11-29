@@ -76,6 +76,27 @@ class Ri5kyConfig(RiscvConfig):
         "(the cluster APU interconnect of pulp-platform/pulp, NB_FPNEW): two cores issuing an "
         "FP instruction on the same FPU in the same cycle are serialised. 0: a private FPU"
     ))
+    fpu_id: int = cfg_field(default=-1, dump=True, desc=(
+        "FPU of the core among the nb_fpu FPUs it shares (the order of the cluster APU "
+        "interconnect). -1: hart_id % nb_fpu"
+    ))
+    divsqrt_bandwidth: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles between two operations of the divide / square-root unit the cores of the "
+        "parent component share (an iterative unit, outside the FPUs). 0: no such unit, a "
+        "divide or square root costs what another FP instruction costs"
+    ))
+    divsqrt_stall: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles a divide or square root holds the core after its issue cycle, the time the "
+        "result takes to come back from the divide / square-root unit, when the unit is "
+        "free (divsqrt_bandwidth > 0)"
+    ))
+    divsqrt_small_bandwidth: int = cfg_field(default=0, dump=True, desc=(
+        "divsqrt_bandwidth for the divides and square roots of the formats smaller than "
+        "FP32 (FP16, bfloat16, FP8)"
+    ))
+    divsqrt_small_stall: int = cfg_field(default=0, dump=True, desc=(
+        "divsqrt_stall for the divides and square roots of the formats smaller than FP32"
+    ))
     fp32_latency: int = cfg_field(default=0, dump=True, desc=(
         "Pipeline registers of the FP32 FMA (C_LAT_FP32 of the core): an instruction using "
         "the result of an FP32 add / mul / FMA waits that many cycles more, independent ones "

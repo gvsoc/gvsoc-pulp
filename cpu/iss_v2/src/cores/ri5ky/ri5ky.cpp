@@ -57,5 +57,10 @@ void Ri5ky::start()
                     Ri5kyEvents::RESOURCE_FPU_FP32 : Ri5kyEvents::RESOURCE_FPU;
             }
         }
+        // The divides and square roots, on the divide / square-root unit:
+        // FP32 (and the vectorial ones), and the smaller formats, which take
+        // fewer iterations
+        this->iss.resources.attach_tag("fdiv", Ri5kyEvents::RESOURCE_DIVSQRT);
+        this->iss.resources.attach_tag("sfdiv", Ri5kyEvents::RESOURCE_DIVSQRT_SMALL);
     }
 }
