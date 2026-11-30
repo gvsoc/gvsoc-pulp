@@ -18,6 +18,8 @@ class Target(_base.Target):
 
     gapy_description = "Snitch virtual board (v2), FP32, comparison timing"
 
+    rtl_variant = '_fp32'
+
     def __init__(self, parser, options=None, name=None):
         set_default_attributes(['snitch/chip/soc/cluster/fp32=1',
             'snitch/chip/soc/cluster/paper=1'])

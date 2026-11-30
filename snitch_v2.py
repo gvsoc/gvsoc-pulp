@@ -14,8 +14,13 @@
 # limitations under the License.
 #
 
+import gvrun.target
 import gvsoc.runner
 from pulp.chips.snitch.snitch_v2_board import SnitchBoard
+
+def _is_rtl(args) -> bool:
+    return args is not None and getattr(args, 'platform', None) == 'rtl'
+
 
 class Target(gvsoc.runner.Target):
     # Every component is configured from the compiled platform tree
@@ -26,6 +31,37 @@ class Target(gvsoc.runner.Target):
     model = SnitchBoard
     name = "snitch"
 
+    # The configuration of the RTL (--platform rtl), in the name of its
+    # simulator
+    rtl_variant = ''
+
     def __init__(self, parser, options=None, name=None):
         super(Target, self).__init__(parser, options,
             model=SnitchBoard, name=name)
+
+        if _is_rtl(self.args):
+            from pulp.chips.snitch.snitch_v2_rtl import SnitchRtlRunner
+            self.register_runner('rtl', SnitchRtlRunner(self, self.rtl_variant))
+
+    # With --platform rtl, the simulation is an external process (see
+    # pulp/chips/snitch/snitch_v2_rtl.py): commands go to the registered
+    # runner rather than to the GVSoC engine.
+
+    def run(self, args=None):
+        if _is_rtl(args if args is not None else getattr(self, 'args', None)):
+            return gvrun.target.Target.run(self, args)
+        if args is None:
+            return super().run()
+        return super().run(args)
+
+    def generate_all(self, path):
+        # (what the GVSoC engine reads)
+        if not _is_rtl(getattr(self, 'args', None)):
+            super().generate_all(path)
+
+    def handle_command(self, command, args=None):
+        if _is_rtl(args if args is not None else getattr(self, 'args', None)):
+            return gvrun.target.Target.handle_command(self, command, args)
+        if args is None:
+            return super().handle_command(command)
+        return super().handle_command(command, args)
