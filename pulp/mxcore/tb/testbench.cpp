@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -34,11 +35,10 @@ public:
         Reuse = get_js_config()->get_child_int("reuse");
         NPE = get_js_config()->get_child_int("npe");
         no_stalls = get_js_config()->get_child_int("no_stalls");
-        stall_probability = get_js_config()->get("stall_probability")->get_double();
+        const double stall_probability = get_js_config()->get("stall_probability")->get_double();
         const int seed = get_js_config()->get_child_int("stall_seed");
         if (!std::isfinite(stall_probability) || stall_probability < 0 || stall_probability > 1 || seed < 0)
             throw std::invalid_argument("Invalid MXCore memory stall probability/seed");
-        stall_seed = unsigned(seed);
         if (auto *block = get_js_config()->get("input_block_bytes")) {
             input_block_bytes = block->get_int();
         }
@@ -46,6 +46,7 @@ public:
             throw std::invalid_argument("MXCore input_block_bytes must be a power of two in [2,1024]");
         }
         load_grants(get_js_config()->get_child_str("grant_file"));
+        if (!no_stalls && !replay_grants) bank_grant_sampler.emplace(uint32_t(seed), stall_probability);
         auto *entries = get_js_config()->get("jobs");
         if (!entries || !entries->get_size()) {
             single_job = configure_job(get_js_config());
@@ -141,10 +142,9 @@ private:
     int64_t compute_raised_cycle = -1;
     int64_t completion_raised_cycle = -1;
     bool no_stalls = true;
-    double stall_probability = 0.1;
-    unsigned stall_seed = 1;
     bool replay_grants = false;
     std::map<int64_t, uint32_t> grant_schedule;
+    std::optional<mxcore::tb::BankGrantSampler> bank_grant_sampler;
     int64_t last_memory_attempt = -1;
 
     struct MemoryRequest {
@@ -493,13 +493,13 @@ private:
         if (!input.eof()) throw std::runtime_error("Cannot read MXCore grant file: " + path);
     }
 
-    uint32_t bank_grants(int64_t cycle) const {
+    uint32_t bank_grants(int64_t cycle) {
         if (no_stalls) return mxcore::tb::AllBankGrants;
         if (replay_grants) {
             const auto entry = grant_schedule.find(cycle);
             return entry == grant_schedule.end() ? mxcore::tb::AllBankGrants : entry->second;
         }
-        return mxcore::tb::sample_bank_grants(uint64_t(cycle), stall_probability, stall_seed);
+        return bank_grant_sampler->sample(cycle);
     }
 
     void peripheral(unsigned address, bool write, uint32_t value = 0) {

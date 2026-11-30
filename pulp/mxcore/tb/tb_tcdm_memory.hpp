@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <vector>
 
 namespace mxcore::tb {
@@ -55,19 +56,30 @@ struct MemoryBeat {
     }
 };
 
-// Counter-based sampling makes each cycle/bank repeatable, including idle cycles.
-// Like tb_dummy_memory, compare a sample in [0,1000]/1000 against ProbStall.
-inline uint32_t sample_bank_grants(uint64_t cycle, double probability, uint32_t seed) {
-    uint32_t grants = 0;
-    for (unsigned bank = 0; bank < BankCount; ++bank) {
-        uint64_t value = uint64_t(seed) ^ (cycle * 0x9e3779b97f4a7c15ULL) ^
-                         ((uint64_t(bank) + 1) * 0xd1b54a32d192ed03ULL);
-        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
-        value ^= value >> 31;
-        if (double(value % 1001) / 1000.0 >= probability) grants |= 1u << bank;
+class BankGrantSampler {
+public:
+    BankGrantSampler(uint32_t seed, double probability) : engine(seed), stall_probability(probability) {}
+
+    uint32_t sample(int64_t cycle) {
+        // Draw once per bank per cycle, as in tb_dummy_memory. Advance through
+        // idle cycles when the next request asks for a mask.
+        while (sampled_cycle < cycle) {
+            grants = 0;
+            for (unsigned bank = 0; bank < BankCount; ++bank) {
+                const double sample = double(draw(engine)) / 1000.0;
+                if (sample >= stall_probability) grants |= 1u << bank;
+            }
+            ++sampled_cycle;
+        }
+        return grants;
     }
-    return grants;
-}
+
+private:
+    std::mt19937 engine;
+    std::uniform_int_distribution<unsigned> draw{0, 1000};
+    double stall_probability;
+    int64_t sampled_cycle = -1;
+    uint32_t grants = AllBankGrants;
+};
 
 } // namespace mxcore::tb
