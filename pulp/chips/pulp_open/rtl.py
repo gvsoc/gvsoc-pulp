@@ -69,8 +69,39 @@ def svsim_name(nb_fpu=4, fp32_latency=0):
 
 
 def svsim_design(nb_fpu=4, fp32_latency=0):
-    """The design compiled for gvsoc_svsim by test.build.pulp-rtl with these FPUs."""
+    """Where gvsoc-elab compiles the design with these FPUs."""
     return os.path.join(rtl_home(), 'work', svsim_name(nb_fpu, fp32_latency), 'pulp.hsim')
+
+
+def cosim_plugin(nb_fpu=4, fp32_latency=0):
+    """The design with these FPUs compiled for GVSoC cosimulation by
+    test.build.pulp-rtl: a GVSoC plugin which is the design and its simulator
+    in one library."""
+    return os.path.join(rtl_home(), 'work', svsim_name(nb_fpu, fp32_latency), 'cosim', 'pulp.so')
+
+
+def setup_svsim(board, who):
+    """Make the board run the design with the FPUs of its attributes: the one
+    compiled for GVSoC cosimulation, unless $GVSOC_SVSIM_PLUGIN gives another plugin or
+    the design parameter a design compiled by gvsoc-elab."""
+    cluster = board.get_attributes().cluster
+    fpus = int(cluster.nb_fpu), int(cluster.fp32_latency)
+    design = board.get_parameter('design')
+    if not os.environ.get('GVSOC_SVSIM_PLUGIN') and not design:
+        plugin = cosim_plugin(*fpus)
+        if not os.path.exists(plugin):
+            raise RuntimeError(f'{who} (rtl, gvsoc_svsim): no compiled design at {plugin}; '
+                               'build it with: make test.build.pulp-rtl')
+        board.set_parameter('plugin_path', plugin)
+        # Not read: the library is the design
+        board.set_parameter('design', os.path.dirname(plugin))
+        return
+    plugin = svsim_plugin()
+    if plugin is None or not os.path.exists(plugin):
+        raise RuntimeError(f'{who} (rtl, gvsoc_svsim): gvsoc_svsim plugin not found (set GVSOC_SVSIM_PLUGIN, '
+                           'or install the SDK with gvsoc_svsim: <install>/lib/libgvsoc_elab.so)')
+    board.set_parameter('plugin_path', plugin)
+    board.set_parameter('design', design or svsim_design(*fpus))
 
 
 def svsim_plugin():

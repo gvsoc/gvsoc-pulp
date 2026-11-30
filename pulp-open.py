@@ -77,19 +77,7 @@ class Target(gvsoc.Target):
             self.model.work_dir = os.path.abspath(self.args.work_dir or os.getcwd())
         if simulator == 'gvsoc_svsim':
             from pulp.chips.pulp_open import rtl
-            plugin = rtl.svsim_plugin()
-            if plugin is None or not os.path.exists(plugin):
-                raise RuntimeError(
-                    'pulp-open (rtl, gvsoc_svsim): gvsoc_svsim plugin not found (set GVSOC_SVSIM_PLUGIN, '
-                    'or build the SDK with tools/hdlsim: <install>/lib/libgvsoc_elab.so)')
-            cluster = self.model.get_attributes().cluster
-            design = self.model.get_parameter('design') or rtl.svsim_design(
-                int(cluster.nb_fpu), int(cluster.fp32_latency))
-            if not os.path.exists(os.path.join(design, 'manifest')):
-                raise RuntimeError(f'pulp-open (rtl, gvsoc_svsim): no compiled design at {design}; '
-                                   'build it with: make test.build.pulp-rtl')
-            self.model.set_parameter('plugin_path', plugin)
-            self.model.set_parameter('design', design)
+            rtl.setup_svsim(self.model, 'pulp-open')
         elif simulator == 'questa':
             from pulp.chips.pulp_open import rtl
             self.register_runner('rtl', rtl.QuestaRunner(self))

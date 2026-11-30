@@ -49,26 +49,10 @@ def rtl_home():
     return home
 
 
-def svsim_design(nb_fpu=4, fp32_latency=0):
-    """The design compiled for gvsoc_svsim by test.build.pulp-rtl with these
-    FPUs (attributes cluster/nb_fpu and cluster/fp32_latency): the one of
-    pulp-open (pulp.chips.pulp_open.rtl), the RTL is the same."""
+def setup_svsim(board, who):
+    """The design of pulp-open (pulp.chips.pulp_open.rtl), the RTL is the same."""
     from pulp.chips.pulp_open import rtl as rtl_v1
-    return rtl_v1.svsim_design(nb_fpu, fp32_latency)
-
-
-def svsim_plugin():
-    """The gvsoc_svsim GVSoC plugin: $GVSOC_SVSIM_PLUGIN, else next to the installed
-    gvsoc_svsim of the SDK, in <install>/lib."""
-    path = os.environ.get('GVSOC_SVSIM_PLUGIN')
-    if path:
-        return path
-    exe = shutil.which('gvsoc_svsim')
-    if exe:
-        lib = os.path.join(os.path.dirname(os.path.realpath(exe)), '..', 'lib', 'libgvsoc_elab.so')
-        if os.path.exists(lib):
-            return os.path.normpath(lib)
-    return None
+    rtl_v1.setup_svsim(board, who)
 
 
 def write_stimuli(elf_path, stim_path):
