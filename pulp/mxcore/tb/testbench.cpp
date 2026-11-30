@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -65,6 +67,7 @@ public:
     void reset(bool active) override {
         reset_active = active;
         if (active) {
+            reset_wall = WallClock::now();
             cancel_control_events();
             wave_clk.set(1);
             phase = Phase::RESET;
@@ -84,7 +87,6 @@ public:
             if (dut_reset.is_bound()) dut_reset.sync(true);
             wave_reset.set(1);
         } else {
-            sim_start_ps = time.get_time();
             // Display the fixed TB clock with rising edges on GVSOC cycle boundaries.
             // This observer never drives the DUT and runs only when its VCD is selected.
             if (wave_clk.reg_event.get_event_active())
@@ -156,12 +158,11 @@ private:
     };
     std::deque<MemoryRequest> memory_requests;
     std::deque<MemoryResponse> memory_responses;
-    int64_t sim_start_ps = 0;
+    using WallClock = std::chrono::steady_clock;
+    WallClock::time_point reset_wall{};
 
     struct JobTiming {
-        int64_t trigger_ps = -1;
-        int64_t compute_ps = -1;
-        int64_t output_ps = -1;
+        WallClock::time_point config_wall{}, trigger_wall{}, compute_wall{}, output_wall{};
     };
 
     // Software-side description: MMIO words, external memory layout and golden data.
@@ -515,10 +516,12 @@ private:
         mmio_issued_at = clock.get_cycles();
         mmio_state = MmioState::PENDING;
 
+        if (phase == Phase::PROGRAM && register_index == 0)
+            submitting_job().timing.config_wall = WallClock::now();
         const auto status = mmio.req(&mmio_request);
         if (phase == Phase::TRIGGER &&
             (status == vp::IO_REQ_OK || status == vp::IO_REQ_PENDING)) {
-            submitting_job().timing.trigger_ps = time.get_time();
+            submitting_job().timing.trigger_wall = WallClock::now();
         }
         if (status == vp::IO_REQ_OK) {
             handle_mmio_response(&mmio_request);
@@ -562,8 +565,9 @@ private:
             self.fail("Unexpected MXCore testbench register grant");
             return;
         }
-        if (!self.discard_mmio && self.phase == Phase::TRIGGER)
-            self.submitting_job().timing.trigger_ps = self.time.get_time();
+        if (!self.discard_mmio && self.phase == Phase::TRIGGER) {
+            self.submitting_job().timing.trigger_wall = WallClock::now();
+        }
         // The target retains the request; wait for response without resubmitting.
     }
 
@@ -592,7 +596,7 @@ private:
             if (++register_index == submitting_job().registers.size()) phase = Phase::TRIGGER;
             break;
         case Phase::TRIGGER:
-            if (submitting_job().timing.trigger_ps < 0)
+            if (submitting_job().timing.trigger_wall == WallClock::time_point{})
                 throw std::logic_error("MXCore trigger response arrived without acceptance");
             phase = Phase::TRIGGER_RETURN;
             timer.enqueue(1); // PERIPH_WRITE's final termination edge.
@@ -824,13 +828,26 @@ private:
         if (!self.memory_requests.empty() || !self.memory_responses.empty()) self.memory_event.enqueue(1);
     }
 
-    void save_output(const Job &job) const {
-        std::ofstream output(output_file, std::ios::binary);
-        if (!output) throw std::runtime_error("Cannot create testbench output file");
-        output.write(reinterpret_cast<const char *>(memory.data() + job.result_base), job.result_bytes);
-        output.write(reinterpret_cast<const char *>(memory.data() + job.scale_base), job.scale_bytes);
-        if (!output) throw std::runtime_error("Cannot write testbench output file");
-        std::cout << "[TB] OUTPUT file=" << output_file << '\n';
+    void save_output(const Job &job, const std::filesystem::path &path) const {
+        if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
+        std::ofstream output(path);
+        if (!output) throw std::runtime_error("Cannot create testbench output file: " + path.string());
+        output << std::hex << std::setfill('0');
+        // The golden format packs Z followed by SZ into little-endian words.
+        const size_t total_bytes = size_t(job.result_bytes) + job.scale_bytes;
+        for (size_t offset = 0; offset < total_bytes; offset += 4) {
+            uint32_t word = 0;
+            for (unsigned byte = 0; byte < 4 && offset + byte < total_bytes; ++byte) {
+                const size_t index = offset + byte;
+                const size_t address = index < job.result_bytes ? job.result_base + index :
+                    job.scale_base + index - job.result_bytes;
+                word |= uint32_t(memory[address]) << (8 * byte);
+            }
+            output << std::setw(8) << word << '\n';
+        }
+        output.close();
+        if (!output) throw std::runtime_error("Cannot write testbench output file: " + path.string());
+        std::cout << "[TB] OUTPUT file=" << path.string() << '\n';
     }
 
     static void compute_completed(vp::Block *block, bool value) {
@@ -844,11 +861,11 @@ private:
         if (self.sequence_mode) {
             if (self.compute_completions >= self.jobs.size()) { self.fail("Duplicate compute event"); return; }
             const size_t index = self.compute_completions++;
-            self.jobs[index].timing.compute_ps = self.time.get_time();
+            self.jobs[index].timing.compute_wall = WallClock::now();
             std::cout << "[JOB " << index << "] COMPUTE " << self.clock.get_cycles() << '\n';
         } else if (self.compute_raised_cycle < 0) {
             self.compute_raised_cycle = self.clock.get_cycles();
-            self.single_job.timing.compute_ps = self.time.get_time();
+            self.single_job.timing.compute_wall = WallClock::now();
         }
     }
 
@@ -865,9 +882,13 @@ private:
                 if (self.output_completions >= self.jobs.size()) throw std::logic_error("Duplicate output event");
                 const size_t index = self.output_completions;
                 auto &job = self.jobs[index];
-                if (job.timing.compute_ps < 0) throw std::logic_error("Output before its compute event");
-                job.timing.output_ps = self.time.get_time();
+                if (job.timing.compute_wall == WallClock::time_point{})
+                    throw std::logic_error("Output before its compute event");
+                job.timing.output_wall = WallClock::now();
                 std::cout << "[JOB " << index << "] OUTPUT " << self.clock.get_cycles() << '\n';
+                std::filesystem::path path(self.output_file);
+                path.replace_filename(path.stem().string() + "_job" + std::to_string(index) + ".txt");
+                self.save_output(job, path);
                 if (!self.check_output(job)) throw std::logic_error("Job output differs from golden");
                 if (++self.output_completions == self.jobs.size()) {
                     self.phase = Phase::VERIFY_FINISHED;
@@ -876,7 +897,7 @@ private:
             } catch (const std::exception &error) { self.fail(error.what()); }
         } else if (self.completion_raised_cycle < 0) {
             self.completion_raised_cycle = self.clock.get_cycles();
-            self.single_job.timing.output_ps = self.time.get_time();
+            self.single_job.timing.output_wall = WallClock::now();
         }
     }
 
@@ -921,12 +942,20 @@ private:
         }
     }
 
-    static void print_job_timing(const std::string &label, const JobTiming &timing) {
+    void print_job_timing(const std::string &label, const JobTiming &timing) const {
         std::ostringstream summary;
-        summary << std::fixed << std::setprecision(3) << label << " Timing"
-                << " trigger_to_compute_ns=" << (timing.compute_ps - timing.trigger_ps) / 1000.0
-                << " compute_to_output_ns=" << (timing.output_ps - timing.compute_ps) / 1000.0
-                << " trigger_to_output_ns=" << (timing.output_ps - timing.trigger_ps) / 1000.0;
+        summary << std::fixed << std::setprecision(3) << "[WALL]";
+        if (sequence_mode) summary << ' ' << label;
+        const auto ms = [](WallClock::time_point start, WallClock::time_point end) {
+            return std::chrono::duration<double, std::milli>(end - start).count();
+        };
+        summary << " reset_to_config_ms=" << ms(reset_wall, timing.config_wall)
+                << " config_to_trigger_ms=" << ms(timing.config_wall, timing.trigger_wall)
+                << " reset_to_trigger_ms=" << ms(reset_wall, timing.trigger_wall)
+                << " reset_to_output_ms=" << ms(reset_wall, timing.output_wall)
+                << " trigger_to_compute_ms=" << ms(timing.trigger_wall, timing.compute_wall)
+                << " compute_to_output_ms=" << ms(timing.compute_wall, timing.output_wall)
+                << " trigger_to_output_ms=" << ms(timing.trigger_wall, timing.output_wall);
         std::cout << summary.str() << '\n';
     }
 
@@ -939,14 +968,10 @@ private:
                 throw std::logic_error("Lost job completion event");
             std::cout << "[JOBS] PASS " << jobs.size() << " jobs\n";
         } else {
-            save_output(single_job);
+            save_output(single_job, output_file);
             passed = check_output(single_job);
         }
 
-        std::ostringstream summary;
-        summary << std::fixed << std::setprecision(3)
-                << "[TB] Timing total_sim_ns=" << (time.get_time() - sim_start_ps) / 1000.0;
-        std::cout << summary.str() << '\n';
         if (sequence_mode) {
             for (size_t i = 0; i < jobs.size(); ++i) {
                 print_job_timing("[JOB " + std::to_string(i) + "]", jobs[i].timing);

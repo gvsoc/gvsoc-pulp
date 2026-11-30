@@ -26,10 +26,13 @@ input_block_bytes ?= 32
 reuse ?= 64
 npe ?= 32
 OUTPUT_DIR := $(CURDIR)/output_tb
-RTL_REPORT_DIR ?= $(OUTPUT_DIR)/rtl
-# Mirror tb/input's matrix folders inside the existing simulator work directory.
-VCD_DIR ?= $(GVSOC_WORKDIR)/work/M=$(m) K=$(k) N=$(n)
-VCD_FILE ?= $(VCD_DIR)/IN$(input)_OUT$(output)_VS$(vs)_NPE$(npe)_REUSE$(reuse)$(if $(filter-out 32,$(input_block_bytes)),_BS$(input_block_bytes),)_preload$(preload)_standalone$(standalone)$(if $(filter 1,$(standalone)),_$(standalone_input),)_$(if $(filter 1,$(no_stalls)),no_stalls,stalls_p$(stall_probability)_seed$(stall_seed)).vcd
+RTL_REPORT_DIR ?= $(abspath $(GVSOC_ROOT)/../MXCore/mxcore-rtl/sim/build/report)
+# A queue's manifest identifies the case even when it reuses a single job's inputs.
+jobs_arg = $(filter --parameter=soc/testbench/jobs_file=%,$(runner_args))
+case_id ?= $(if $(jobs_arg),$(patsubst benchmark_jobs_%,%,$(basename $(notdir $(jobs_arg)))),$(patsubst data_memory_%,%,$(basename $(notdir $(lastword $(memory_file))))))
+RUN_DIR := $(OUTPUT_DIR)$(if $(filter A%,$(case_id)),/old)/benchmark_$(case_id)
+VCD_DIR ?= $(RUN_DIR)
+VCD_FILE ?= $(VCD_DIR)/all.vcd
 # GNU make's abspath splits on spaces; each input here is a single file path.
 mxcore_abspath = $(if $(filter /%,$(firstword $(1))),$(1),$(CURDIR)/$(1))
 
@@ -48,9 +51,10 @@ gvsoc:
 	$(MAKE) -C $(GVSOC_ROOT) TARGETS=my_system MODULES=$(CURDIR) BUILDDIR=$(GVSOC_WORKDIR)/build INSTALLDIR=$(GVSOC_WORKDIR)/install $(OPTIONS) build
 
 run: gvsoc
-	mkdir -p "$(OUTPUT_DIR)"
-	$(if $(filter 1,$(vcd)),python3 "$(CURDIR)/report_timing.py" --vcd "$(GVSOC_WORKDIR)/work/all.vcd" --save-vcd "$(VCD_FILE)" --run,) \
-		$(GVSOC_WORKDIR)/install/bin/gvrun --target-dir=$(CURDIR) --target=my_system --work-dir=$(GVSOC_WORKDIR)/work \
+	mkdir -p "$(RUN_DIR)"
+	flock -n -o "$(RUN_DIR)/.run.lock" python3 "$(CURDIR)/report_timing.py" --case-dir "$(RUN_DIR)" \
+		$(if $(filter 1,$(vcd)),--vcd "$(RUN_DIR)/all.vcd" --save-vcd "$(VCD_FILE)",--no-vcd) --run \
+		"$(GVSOC_WORKDIR)/install/bin/gvrun" --target-dir="$(CURDIR)" --target=my_system --work-dir="$(RUN_DIR)" \
 		--parameter="soc/m=$(m)" --parameter="soc/k=$(k)" --parameter="soc/n=$(n)" \
 		--parameter="soc/vs=$(vs)" --parameter="soc/reuse=$(reuse)" --parameter="soc/npe=$(npe)" \
 		--parameter="soc/input_block_bytes=$(input_block_bytes)" \
@@ -65,15 +69,16 @@ run: gvsoc
 		--parameter="soc/testbench/stall_probability=$(stall_probability)" \
 		--parameter="soc/testbench/stall_seed=$(stall_seed)" \
 		--parameter="soc/testbench/grant_file=$(if $(grant_file),$(call mxcore_abspath,$(grant_file)),)" \
-		--parameter="soc/testbench/output_file=$(OUTPUT_DIR)/output.bin" \
+		--parameter="soc/testbench/output_file=$(RUN_DIR)/output.txt" \
 		$(if $(filter 1,$(vcd)),--vcd --event-format=vcd,) run $(runner_args)
 
 timing:
 	python3 "$(CURDIR)/report_timing.py" --vcd "$(VCD_FILE)"
 
-rtl-timing:
-	python3 "$(CURDIR)/report_rtl_timing.py" --vcd "$(RTL_VCD)" \
-		--compile-tcl "$(RTL_COMPILE_TCL)" --report-dir "$(RTL_REPORT_DIR)"
+# Compatibility target for commands that read an existing RTL waveform.
+# rtl-timing:
+# 	python3 -B ../../../../../MXCore/mxcore-rtl/sim/report_rtl_timing.py --vcd "$(RTL_VCD)" \
+# 		--compile-tcl "$(RTL_COMPILE_TCL)" --report-dir "$(RTL_REPORT_DIR)"
 
 clean:
 	$(MAKE) -C $(GVSOC_ROOT) TARGETS=my_system MODULES=$(CURDIR) BUILDDIR=$(GVSOC_WORKDIR)/build INSTALLDIR=$(GVSOC_WORKDIR)/install clean

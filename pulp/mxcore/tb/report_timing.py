@@ -1,4 +1,4 @@
-"""Report one MXCore job from existing GVSoC calibration traces; no RTL comparison."""
+"""Report MXCore timing from a GVSoC run or an existing VCD."""
 
 import argparse
 from collections import deque
@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 
 SIGNALS = {
@@ -193,22 +194,57 @@ def file_version(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    default_vcd = Path(__file__).resolve().parent.parent / 'build/test/work/all.vcd'
+    default_vcd = Path(__file__).resolve().parent / 'output_tb/benchmark_input/all.vcd'
     parser.add_argument('--vcd', type=Path, default=default_vcd)
     parser.add_argument('--save-vcd', type=Path, help='save the fresh run VCD at this path before reporting')
-    parser.add_argument('--run', nargs=argparse.REMAINDER, help='run this command, then report its fresh VCD')
+    parser.add_argument('--no-vcd', action='store_true', help='run without reading a VCD')
+    parser.add_argument('--case-dir', type=Path, help='save the run and timing messages together in report.txt')
+    parser.add_argument('--run', nargs=argparse.REMAINDER, help='run this command before reporting')
     args = parser.parse_args(argv)
     run_status = 0
+    wall_seconds = None
+    report = None
+
+    def emit(message, stream=sys.stdout, end='\n'):
+        print(message, file=stream, end=end, flush=True)
+        if report is not None:
+            print(message, file=report, end=end, flush=True)
+
     try:
         if args.save_vcd is not None and args.run is None:
             raise ValueError('--save-vcd requires --run to avoid saving a stale VCD')
+        if args.no_vcd and (not args.run or args.save_vcd is not None):
+            raise ValueError('--no-vcd requires --run without --save-vcd')
+        if args.case_dir is not None:
+            if not args.run:
+                raise ValueError('--case-dir requires --run')
+            report_path = args.case_dir / 'report.txt'
+            report = report_path.open('w', encoding='utf-8')
+            prior_outputs = [args.case_dir / name for name in ('all.vcd', 'output.txt')]
+            prior_outputs.extend(path for path in args.case_dir.glob('output_job*.txt')
+                                 if path.stem[len('output_job'):].isdigit())
+            for path in prior_outputs:
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+            emit('[REPORT] ' + str(report_path))
         if args.run is not None:
             if not args.run:
                 raise ValueError('--run requires a simulator command')
-            before = file_version(args.vcd)
-            run_status = subprocess.run(args.run).returncode
+            before = None if args.no_vcd else file_version(args.vcd)
+            wall_start = time.perf_counter()
+            if report is None:
+                run_status = subprocess.run(args.run).returncode
+            else:
+                with subprocess.Popen(args.run, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      universal_newlines=True, errors='replace') as simulator:
+                    for line in simulator.stdout:
+                        emit(line, end='')
+                    run_status = simulator.wait()
+            wall_seconds = time.perf_counter() - wall_start
             if run_status < 0:
                 run_status = 128 - run_status
+            if args.no_vcd:
+                return run_status
             after = file_version(args.vcd)
             if after is None or after == before:
                 raise ValueError('Simulator produced no fresh VCD; previous timing data was not used')
@@ -217,12 +253,17 @@ def main(argv=None):
             if args.vcd.resolve() != args.save_vcd.resolve():
                 shutil.copyfile(args.vcd, args.save_vcd)
             args.vcd = args.save_vcd
-            print('[VCD] ' + str(args.vcd), flush=True)
+            emit('[VCD] ' + str(args.vcd))
         for name, value in summarize(args.vcd):
-            print('[PERF] {}: {}'.format(name, value), flush=True)
+            emit('[PERF] {}: {}'.format(name, value))
     except (OSError, ValueError, IndexError, StopIteration) as error:
-        print('[PERF] ERROR: ' + str(error), file=sys.stderr)
+        emit('[PERF] ERROR: ' + str(error), stream=sys.stderr)
         return run_status or 1
+    finally:
+        if wall_seconds is not None:
+            emit('[WALL] total_s={:.3f}'.format(wall_seconds))
+        if report is not None:
+            report.close()
     return run_status
 
 

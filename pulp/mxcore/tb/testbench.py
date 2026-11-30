@@ -61,8 +61,8 @@ class Testbench(gvsoc.systree.Component):
             raise ValueError('MXCore stall_seed must be an integer in [0,2147483647]')
         
         output_file = TargetParameter(self, name='output_file',
-                                      value=str(Path(__file__).resolve().parent / 'output_tb/output.bin'),
-                                      description='MXCore output binary').get_value()
+                                      value=str(Path(__file__).resolve().parent / 'output_tb/benchmark_input/output.txt'),
+                                      description='MXCore output as 32-bit hex words').get_value()
         
         self.add_properties(self.get_format_config(input_format, output_format))
         self.add_properties(dict(input_file=memory_file, input_format=input_format,

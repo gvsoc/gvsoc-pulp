@@ -16,3 +16,5 @@ modelsim.ini
 # Local RTL waveform setup; not required by the GVSoC model or testbench.
 /tb/rtl_timing.do
 /tb/rtl_timing_vcd.tcl
+/tb/test1
+tb/reference_before_original_20261129
