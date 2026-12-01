@@ -19,12 +19,12 @@ from pulp.ri5ky.ri5ky_testbench import Ri5kyTestbenchBoard
 
 
 def _gvsoc_svsim_design() -> str | None:
-    """The testbench compiled for gvsoc_svsim by `make -C $RI5KY_HOME/gv_sim
+    """The testbench compiled by hdlsim v2 (a GVSoC plugin) by `make -C $RI5KY_HOME/gv_sim
     gvsoc_svsim` (top gv_sim/ri5ky_svsim_tb.sv)."""
     home = os.environ.get('RI5KY_HOME')
     if not home:
         return None
-    return os.path.join(home, 'gv_sim', 'obj_dir_gvsoc_svsim', 'ri5ky_gwt.hsim')
+    return os.path.join(home, 'gv_sim', 'obj_dir_hdlsim2', 'ri5ky_gwt.so')
 
 
 def _is_rtl(args) -> bool:
