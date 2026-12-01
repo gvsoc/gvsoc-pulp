@@ -25,7 +25,7 @@ public:
         }
     }
 
-    inline void event_retire_account(iss_insn_t *insn) { this->retired_instr++; }
+    inline void event_retire_account(iss_insn_t *insn);
 
     uint64_t retired_instr = 0;
 };

@@ -83,6 +83,11 @@ void SnitchFpSs::start()
                 desc->stub_handler = &SnitchFpSs::caq_stub<false>;
                 desc->stub_fast_handler = &SnitchFpSs::caq_stub<true>;
             }
+            else
+            {
+                // The result goes to the register file when it is executed
+                desc->resource_latency = SNITCH_WRITES_REGFILE;
+            }
             continue;
         }
         else if (is_mem)
@@ -272,7 +277,7 @@ iss_reg_t SnitchFpSs::offload_stub(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
     SnitchFpSsKind kind = (SnitchFpSsKind)(block_id & ~SNITCH_FPSS_BYPASS);
     bool bypass = (block_id & SNITCH_FPSS_BYPASS) != 0;
 
-    if (!_this->can_offload(kind))
+    if (!_this->can_offload(kind) || iss->arch.ipu.holds_cut(iss->clock.get_cycles()))
     {
         _this->trace.msg(vp::Trace::LEVEL_TRACE, "Offload stalled (pc: 0x%lx)\n", pc);
         iss->exec.insn_stall();

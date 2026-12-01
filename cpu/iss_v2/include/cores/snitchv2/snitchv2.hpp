@@ -12,6 +12,7 @@
 #include <cpu/iss_v2/include/csr.hpp>
 #include <cpu/iss_v2/include/cores/snitchv2/fp_ss.hpp>
 #include <cpu/iss_v2/include/cores/snitchv2/ssr.hpp>
+#include <cpu/iss_v2/include/cores/snitchv2/ipu.hpp>
 #include <pulp/snitch/snitch_cluster/snitch_perf_events.hpp>
 
 class Iss;
@@ -92,6 +93,8 @@ public:
 
     SnitchFpSs fp_ss;
     SnitchSsr ssr;
+    // Integer multiplications and divisions
+    SnitchIpuPort ipu;
 
 private:
     bool sc_update(iss_insn_t *insn, bool is_write, iss_reg_t &value);

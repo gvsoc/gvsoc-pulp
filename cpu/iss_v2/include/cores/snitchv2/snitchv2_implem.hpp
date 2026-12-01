@@ -57,6 +57,16 @@ inline void SnitchV2Regfile::set_reg(int reg, uint64_t value)
     Regfile::set_reg(reg, value);
 }
 
+inline void SnitchV2Events::event_retire_account(iss_insn_t *insn)
+{
+    this->retired_instr++;
+    // The results of the offloaded instructions wait for a cycle without it
+    if (insn->resource_latency == SNITCH_WRITES_REGFILE && insn->sb_out_reg_mask != 0)
+    {
+        this->iss.arch.ipu.write_port_used(this->iss.clock.get_cycles());
+    }
+}
+
 inline void SnitchV2::copift_push(iss_reg_t value)
 {
     // Readable by the FP subsystem the next cycle (registered FIFO)
@@ -134,7 +144,8 @@ static inline iss_reg_t scfgri_exec(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
 
 static inline iss_reg_t scfgwi_exec(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
 {
-    if (!iss->arch.ssr.cfg_write(UIM_GET(1), UIM_GET(0), REG_GET(0)))
+    if (iss->arch.ipu.holds_cut(iss->clock.get_cycles()) ||
+        !iss->arch.ssr.cfg_write(UIM_GET(1), UIM_GET(0), REG_GET(0)))
     {
         iss->exec.insn_stall();
         return pc;
@@ -152,7 +163,8 @@ static inline iss_reg_t scfgr_exec(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
 static inline iss_reg_t scfgw_exec(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
 {
     iss_reg_t addr = REG_GET(1);
-    if (!iss->arch.ssr.cfg_write((addr >> 5) & 0x7f, addr & 0x1f, REG_GET(0)))
+    if (iss->arch.ipu.holds_cut(iss->clock.get_cycles()) ||
+        !iss->arch.ssr.cfg_write((addr >> 5) & 0x7f, addr & 0x1f, REG_GET(0)))
     {
         iss->exec.insn_stall();
         return pc;

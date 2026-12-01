@@ -137,6 +137,7 @@ class ArchSnitchV2(Arch):
         iss.add_sources([
             'cpu/iss_v2/src/cores/snitchv2/fp_ss.cpp',
             'cpu/iss_v2/src/cores/snitchv2/ssr.cpp',
+            'cpu/iss_v2/src/cores/snitchv2/ipu.cpp',
         ])
         defines = {
             'SEQ_BUFFER_SIZE': config.seq_buffer_size,
@@ -273,6 +274,15 @@ class SnitchV2(RiscvCommon):
     def i_PERF_EVENTS(self) -> gvsoc.systree.SlaveItf:
         """Totals of the core events, read by the cluster performance counters."""
         return gvsoc.systree.SlaveItf(self, 'perf_events', signature='wire<SnitchPerfEvents *>')
+
+    def o_IPU_REQ(self, itf: gvsoc.systree.SlaveItf):
+        """Multiplications and divisions, to the integer unit of the cluster
+        (``SnitchIpu``). Not bound, the core executes them in one cycle."""
+        self.itf_bind('ipu_req', itf, signature='wire<SnitchIpuReq *>')
+
+    def i_IPU_RESP(self) -> gvsoc.systree.SlaveItf:
+        """Acceptance and results from the integer unit."""
+        return gvsoc.systree.SlaveItf(self, 'ipu_resp', signature='wire<SnitchIpuReq *>')
 
     def o_FP_DATA(self, itf: gvsoc.systree.SlaveItf):
         """FP load / store port of the FP subsystem (io_v2 single-request

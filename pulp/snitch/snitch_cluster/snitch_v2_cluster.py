@@ -36,6 +36,7 @@ Model of the RTL ``snitch_cluster`` (default configuration):
   input, with priority over the cores.
 - Fabric: ``router_v2`` beat routers, wide 512-bit and narrow 64-bit, with
   4 outstanding transactions per input.
+- Integer multiplier and divider (``SnitchIpu``), shared by the cores.
 - iDMA: ``SnitchDmaV3`` (xdma front-end, ND mid-end, AXI read/write
   managers, DMOPC compute engine) offloaded from the DMA core.
 - Instruction caches: per-core L0 (8 lines of 64 B) and a shared L1 (16 KiB,
@@ -58,6 +59,7 @@ from interco.router_v2 import RouterConfig, RouterMapping, KIND_UNTIMED, KIND_BE
 from pulp.snitch.snitch_cluster.spatz.spatz_tcdm_interco import (
     SpatzTcdmInterco, SpatzTcdmIntercoConfig)
 from pulp.snitch.snitch_icache import SnitchIcacheL0, SnitchIcacheL1
+from pulp.snitch.snitch_ipu import SnitchIpu, SnitchIpuConfig
 from pulp.snitch.zero_mem_v2 import ZeroMem
 from pulp.snitch.snitch_cluster.cluster_registers_v2 import (ClusterRegisters,
     ClusterRegistersConfig)
@@ -372,6 +374,13 @@ class SnitchCluster(gvsoc.systree.Component):
             cores[core_id].o_FLUSH_CACHE(l1_icache.i_FLUSH())
             l0_caches[core_id].o_FLUSH_ACK(cores[core_id].i_FLUSH_CACHE_ACK())
         l1_icache.o_REFILL(wide_axi.i_INPUT(0))
+
+        # Multiplications and divisions of all the cores (PrivateIpu is 0 for
+        # all of them)
+        ipu = SnitchIpu(self, 'ipu', config=SnitchIpuConfig(nb_cores=arch.nb_core))
+        for core_id in range(0, arch.nb_core):
+            cores[core_id].o_IPU_REQ(ipu.i_REQ(core_id))
+            ipu.o_RESP(core_id, cores[core_id].i_IPU_RESP())
 
         # DMA offload from the DMA core
         cores[arch.dma_core].o_OFFLOAD(idma.i_OFFLOAD())

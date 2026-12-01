@@ -9,7 +9,7 @@
 
 SnitchV2::SnitchV2(Iss &iss)
 : iss(iss)
-, fp_ss(iss), ssr(iss)
+, fp_ss(iss), ssr(iss), ipu(iss)
 , barrier_release_event(&iss, &SnitchV2::barrier_release_handler)
 {
     this->iss.traces.new_trace("barrier", &this->barrier_trace, vp::DEBUG);
@@ -50,6 +50,7 @@ void SnitchV2::perf_events_sync(vp::Block *__this, SnitchPerfEvents *events)
 void SnitchV2::start()
 {
     this->fp_ss.start();
+    this->ipu.start();
 
     // The decoder table is shared by all the cores, so this is idempotent
     for (const char *name : {"csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci"})
@@ -67,6 +68,7 @@ void SnitchV2::reset(bool active)
 {
     this->fp_ss.reset(active);
     this->ssr.reset(active);
+    this->ipu.reset(active);
     if (active)
     {
         this->barrier_waiting = false;
