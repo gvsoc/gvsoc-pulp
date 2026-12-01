@@ -39,7 +39,6 @@ void SnitchIpuPort::reset(bool active)
     {
         // The unit drops its requests on reset
         for (SnitchIpuReq *req: this->cut) delete req;
-        for (SnitchIpuReq *req: this->results) delete req;
         this->cut.clear();
         this->results.clear();
         this->release_event.cancel();
@@ -126,14 +125,18 @@ void SnitchIpuPort::resp_sync(vp::Block *__this, SnitchIpuReq *req)
         return;
     }
 
-    // Result, at the core the next cycle (offload response cut)
-    if (req->entry == NULL)
+    if (req->entry != NULL)
     {
-        delete req;
-        return;
+        _this->result(req->entry);
     }
-    _this->results.push_back(req);
-    _this->release_event.enqueue(1);
+    delete req;
+}
+
+void SnitchIpuPort::result(InsnEntry *entry)
+{
+    // At the core the next cycle (offload response cut)
+    this->results.push_back(entry);
+    this->release_event.enqueue(1);
 }
 
 void SnitchIpuPort::release_handler(vp::Block *__this, vp::ClockEvent *event)
@@ -144,11 +147,10 @@ void SnitchIpuPort::release_handler(vp::Block *__this, vp::ClockEvent *event)
     // After the core in the cycle: the register is readable the next one
     if (_this->write_cycle != iss->clock.get_cycles())
     {
-        SnitchIpuReq *req = _this->results.front();
+        InsnEntry *entry = _this->results.front();
         _this->results.pop_front();
         _this->trace.msg(vp::Trace::LEVEL_TRACE, "Result written back\n");
-        iss->exec.insn_terminate(req->entry);
-        delete req;
+        iss->exec.insn_terminate(entry);
     }
     if (!_this->results.empty())
     {

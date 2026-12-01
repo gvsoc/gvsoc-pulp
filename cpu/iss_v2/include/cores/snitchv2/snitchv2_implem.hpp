@@ -80,7 +80,9 @@ inline void SnitchV2Regfile::set_freg(int reg, uint64_t value)
     int lid = reg - ISS_NB_REGS;
     if (unlikely(this->iss.arch.ssr.is_enabled()) && lid < CONFIG_GVSOC_ISS_SNITCH_NB_SSRS)
     {
-        this->iss.arch.ssr.streamers[lid]->push(value, this->iss.arch.fp_ss.result_cycle);
+        // Pushed when it goes out of the FPU
+        this->iss.arch.fp_ss.current_op.ssr = lid;
+        this->iss.arch.fp_ss.current_op.value = value;
         return;
     }
     Regfile::set_freg(reg, value);

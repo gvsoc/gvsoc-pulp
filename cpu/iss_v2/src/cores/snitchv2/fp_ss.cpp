@@ -17,18 +17,27 @@ SnitchFpSs::SnitchFpSs(Iss &iss)
     iss.new_master_port("fp_data", &this->lsu_itf, (vp::Block *)this);
 }
 
-static void fpss_set_tag_latency(Iss &iss, const char *tag, int latency, bool divsqrt=false)
+// Operation group of the FPU an instruction goes to, from its label (RTL
+// fpnew_pkg get_opgroup)
+static int fpss_group(const char *label)
 {
-    std::vector<iss_decoder_item_t *> *items = iss.decode.get_insns_from_tag(tag);
-    if (items == NULL) return;
-    for (iss_decoder_item_t *item: *items)
+    static const struct { const char *prefix; int group; } groups[] = {
+        {"fsgnj", SNITCH_FPU_NONCOMP}, {"fmin.", SNITCH_FPU_NONCOMP}, {"fmax.", SNITCH_FPU_NONCOMP},
+        {"feq.", SNITCH_FPU_NONCOMP}, {"fne.", SNITCH_FPU_NONCOMP}, {"flt.", SNITCH_FPU_NONCOMP},
+        {"fle.", SNITCH_FPU_NONCOMP}, {"fgt.", SNITCH_FPU_NONCOMP}, {"fge.", SNITCH_FPU_NONCOMP},
+        {"fclass", SNITCH_FPU_NONCOMP}, {"fmv", SNITCH_FPU_NONCOMP},
+        {"fcvt", SNITCH_FPU_CONV}, {"fcpk", SNITCH_FPU_CONV},
+        {"fdiv", SNITCH_FPU_DIVSQRT}, {"fsqrt", SNITCH_FPU_DIVSQRT},
+        {"fdotp", SNITCH_FPU_DOTP}, {"fndotp", SNITCH_FPU_DOTP},
+        {"fsum", SNITCH_FPU_DOTP}, {"fnsum", SNITCH_FPU_DOTP},
+    };
+    // Vectorial forms
+    if (label[0] == 'v') label++;
+    for (auto &entry: groups)
     {
-        if (item->u.insn.block_id != -1)
-        {
-            item->u.insn.resource_latency = latency;
-            item->u.insn.resource_bandwidth = divsqrt;
-        }
+        if (strncmp(label, entry.prefix, strlen(entry.prefix)) == 0) return entry.group;
     }
+    return SNITCH_FPU_ADDMUL;
 }
 
 void SnitchFpSs::start()
@@ -114,36 +123,30 @@ void SnitchFpSs::start()
         {
             bypass = true;
             for (const char *name: {"flt.d", "fcvt.w.d", "fcvt.wu.d", "fcvt.d.w", "fcvt.d.wu",
-                "fmv.x.w", "fmv.w.x"})
+                "fmv.x.s", "fmv.s.x"})
             {
                 if (strcmp(desc->label, name) == 0) bypass = false;
             }
         }
 
-        desc->block_id = kind | (bypass ? SNITCH_FPSS_BYPASS : 0);
         desc->stub_handler = &SnitchFpSs::offload_stub<false>;
         desc->stub_fast_handler = &SnitchFpSs::offload_stub<true>;
-        // The FPU pipeline depth of the format of the operation (RTL
-        // lat_comp_fp64 / lat_comp_fp32): an FP32 computational instruction
-        // ends with .s (scalar, or the vectorial vf*.s)
+        // The FPU pipeline depth, for the additions and multiplications the
+        // one of the format (RTL lat_comp_fp64 / lat_comp_fp32): an FP32
+        // instruction ends with .s (scalar, or the vectorial vf*.s)
+        int group = fpss_group(desc->label);
         size_t label_len = strlen(desc->label);
         bool is_fp32 = label_len > 2 && strcmp(desc->label + label_len - 2, ".s") == 0;
-        desc->resource_latency = kind == SNITCH_FPSS_COMPUTE && is_fp32 ?
-            CONFIG_GVSOC_ISS_SNITCH_FMA_LATENCY_FP32 : CONFIG_GVSOC_ISS_SNITCH_FMA_LATENCY;
-        desc->resource_bandwidth = 0;
+        const int latencies[] = {
+            is_fp32 ? CONFIG_GVSOC_ISS_SNITCH_FMA_LATENCY_FP32 : CONFIG_GVSOC_ISS_SNITCH_FMA_LATENCY,
+            is_fp32 ? CONFIG_GVSOC_ISS_SNITCH_DIVSQRT_LATENCY_FP32 : CONFIG_GVSOC_ISS_SNITCH_DIVSQRT_LATENCY,
+            CONFIG_GVSOC_ISS_SNITCH_NONCOMP_LATENCY,
+            CONFIG_GVSOC_ISS_SNITCH_CONV_LATENCY, CONFIG_GVSOC_ISS_SNITCH_DOTP_LATENCY,
+        };
+        desc->block_id = kind | (bypass ? SNITCH_FPSS_BYPASS : 0) | (group << SNITCH_FPSS_GROUP_SHIFT);
+        desc->resource_latency = latencies[group];
+        desc->resource_bandwidth = group == SNITCH_FPU_DIVSQRT;
     }
-
-    // FPU latencies, from the instruction classes. Sign injections and
-    // min / max are both conversions and non-computational ops, the latter
-    // wins.
-    fpss_set_tag_latency(this->iss, "fconv", CONFIG_GVSOC_ISS_SNITCH_CONV_LATENCY);
-    fpss_set_tag_latency(this->iss, "sfconv", CONFIG_GVSOC_ISS_SNITCH_CONV_LATENCY);
-    fpss_set_tag_latency(this->iss, "fnoncomp", CONFIG_GVSOC_ISS_SNITCH_NONCOMP_LATENCY);
-    fpss_set_tag_latency(this->iss, "fmv", CONFIG_GVSOC_ISS_SNITCH_NONCOMP_LATENCY);
-    fpss_set_tag_latency(this->iss, "fother", CONFIG_GVSOC_ISS_SNITCH_NONCOMP_LATENCY);
-    fpss_set_tag_latency(this->iss, "sfother", CONFIG_GVSOC_ISS_SNITCH_NONCOMP_LATENCY);
-    fpss_set_tag_latency(this->iss, "fdiv", CONFIG_GVSOC_ISS_SNITCH_DIVSQRT_LATENCY, true);
-    fpss_set_tag_latency(this->iss, "sfdiv", CONFIG_GVSOC_ISS_SNITCH_DIVSQRT_LATENCY, true);
 }
 
 void SnitchFpSs::reset(bool active)
@@ -155,7 +158,8 @@ void SnitchFpSs::reset(bool active)
             for (iss_insn_t *insn: entry.stagger_insns) delete insn;
         }
         this->queue.clear();
-        this->completions.clear();
+        this->fpu_ops.clear();
+        this->fpu_rr = 0;
         this->nb_insns = 0;
         this->next_seq = 0;
         this->rd_seq = 0;
@@ -166,9 +170,7 @@ void SnitchFpSs::reset(bool active)
         this->loop_idx = 0;
         this->nest_received_all = false;
         this->stagger_cnt = 0;
-        this->divsqrt_ready = 0;
         this->issue_id = 0;
-        this->result_cycle = 0;
         this->current_addr = 0;
         this->current_entry = NULL;
         for (int i = 0; i < 32; i++)
@@ -274,7 +276,7 @@ iss_reg_t SnitchFpSs::offload_stub(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
 {
     SnitchFpSs *_this = &iss->arch.fp_ss;
     int block_id = insn->decoder_item->u.insn.block_id;
-    SnitchFpSsKind kind = (SnitchFpSsKind)(block_id & ~SNITCH_FPSS_BYPASS);
+    SnitchFpSsKind kind = (SnitchFpSsKind)(block_id & (SNITCH_FPSS_BYPASS - 1));
     bool bypass = (block_id & SNITCH_FPSS_BYPASS) != 0;
 
     if (!_this->can_offload(kind) || iss->arch.ipu.holds_cut(iss->clock.get_cycles()))
@@ -296,13 +298,16 @@ iss_reg_t SnitchFpSs::offload_stub(Iss *iss, iss_insn_t *insn, iss_reg_t pc)
     SnitchFpSsEntry &entry = _this->queue.back();
     entry.kind = kind;
     entry.latency = insn->resource_latency;
+    entry.group = block_id >> SNITCH_FPSS_GROUP_SHIFT;
     entry.int_reg = -1;
     entry.int_value = 0;
     entry.caq_pending = false;
     entry.handler = iss_stub_handler<fast>(insn);
     entry.bypass = bypass;
     entry.to_f2i = kind == SNITCH_FPSS_TO_INT && iss->arch.copift_enabled;
-    entry.ready_cycle = iss->clock.get_cycles() + CONFIG_GVSOC_ISS_SNITCH_OFFLOAD_LATENCY;
+    // Through the offload cut, and the sequencer buffer when it goes there
+    entry.ready_cycle = iss->clock.get_cycles() +
+        (bypass ? 1 : CONFIG_GVSOC_ISS_SNITCH_OFFLOAD_LATENCY);
     entry.seq = _this->next_seq++;
 
     // The last instruction of the body of the nest has arrived
@@ -376,22 +381,7 @@ void SnitchFpSs::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
     SnitchFpSs *_this = &iss->arch.fp_ss;
     int64_t cycle = iss->clock.get_cycles();
 
-    // Instructions done
-    for (size_t i = 0; i < _this->completions.size();)
-    {
-        if (_this->completions[i].cycle <= cycle)
-        {
-            SnitchFpSsCompletion completion = _this->completions[i];
-            _this->completions[i] = _this->completions.back();
-            _this->completions.pop_back();
-            _this->nb_inflight--;
-            iss->exec.insn_terminate(completion.entry, completion.keep_scoreboard);
-        }
-        else
-        {
-            i++;
-        }
-    }
+    _this->fpu_output(cycle);
 
     // FP LSU accesses answered synchronously, whose latency has elapsed
     for (size_t i = 0; i < _this->lsu_sync_reqs.size();)
@@ -418,15 +408,92 @@ void SnitchFpSs::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
 
 void SnitchFpSs::check_idle()
 {
-    if (this->queue.empty() && this->completions.empty() && this->lsu_sync_reqs.empty())
+    if (this->queue.empty() && this->fpu_ops.empty() && this->lsu_sync_reqs.empty())
     {
         this->fsm_event.disable();
     }
 }
 
-void SnitchFpSs::complete_at(InsnEntry *entry, int64_t cycle, bool keep_scoreboard)
+void SnitchFpSs::fpu_output(int64_t cycle)
 {
-    this->completions.push_back({cycle, entry, keep_scoreboard});
+    // The oldest operation of each group, when it has gone through its pipeline
+    uint32_t reqs = 0, seen = 0;
+    int heads[SNITCH_FPU_NB_GROUPS];
+    for (size_t i = 0; i < this->fpu_ops.size(); i++)
+    {
+        SnitchFpuOp &op = this->fpu_ops[i];
+        if ((seen >> op.group) & 1) continue;
+        seen |= 1U << op.group;
+        if (op.due > cycle) continue;
+        reqs |= 1U << op.group;
+        heads[op.group] = i;
+    }
+    if (reqs == 0) return;
+
+    // Round-robin between the groups (RTL rr_arb_tree): in the tree, the right
+    // half when it is alone, or on the bit of the pointer of the level
+    int group = 0;
+    for (int bit = SNITCH_FPU_ARB_LEVELS - 1; bit >= 0; bit--)
+    {
+        uint32_t half = (1U << (1 << bit)) - 1;
+        bool left = (reqs >> group) & half;
+        bool right = (reqs >> (group + (1 << bit))) & half;
+        if (!left || (right && ((this->fpu_rr >> bit) & 1))) group += 1 << bit;
+    }
+
+    SnitchFpuOp op = this->fpu_ops[heads[group]];
+
+    // A write to a full stream FIFO blocks the output
+    if (op.ssr != -1 && !this->iss.arch.ssr.streamers[op.ssr]->can_write()) return;
+
+    uint32_t upper = reqs & ~((2U << this->fpu_rr) - 1);
+    this->fpu_rr = __builtin_ctz(upper ? upper : reqs);
+    this->fpu_ops.erase(this->fpu_ops.begin() + heads[group]);
+
+    int64_t ready = cycle + CONFIG_GVSOC_ISS_SNITCH_RESULT_LATENCY;
+    if (op.ssr != -1)
+    {
+        this->iss.arch.ssr.streamers[op.ssr]->push(op.value, cycle + 1);
+    }
+    else if (op.reg != -1)
+    {
+        SnitchFpSsChainSlot *slot = this->sc_find_slot(op.reg, op.sc_slot);
+        if (slot != NULL)
+        {
+            slot->ready = ready;
+        }
+        // (not chained anymore: the register waits for it)
+        else if (op.sc_slot == -1 || this->fp_ready[op.reg] == INT64_MAX)
+        {
+            this->fp_ready[op.reg] = ready;
+        }
+    }
+
+    if (op.to_f2i)
+    {
+        for (SnitchCopiftValue &value: this->iss.arch.f2i)
+        {
+            if (value.ready == INT64_MAX)
+            {
+                value.ready = cycle + CONFIG_GVSOC_ISS_SNITCH_RESP_LATENCY;
+                break;
+            }
+        }
+    }
+
+    if (op.entry != NULL)
+    {
+        this->nb_inflight--;
+        if (op.to_int && !op.to_f2i)
+        {
+            // Through the offload response cut
+            this->iss.arch.ipu.result(op.entry);
+        }
+        else
+        {
+            this->iss.exec.insn_terminate(op.entry, op.to_f2i);
+        }
+    }
 }
 
 bool SnitchFpSs::frep_accepted()
@@ -681,7 +748,7 @@ bool SnitchFpSs::check_operands(iss_insn_t *insn, SnitchFpSsEntry &entry)
 {
     int64_t cycle = this->iss.clock.get_cycles();
     bool ssr_enabled = this->iss.arch.ssr.is_enabled();
-    uint32_t ssr_reads = 0, ssr_writes = 0;
+    uint32_t ssr_reads = 0;
 
     // FP scoreboard: sources written back (no forwarding), and no pending
     // write on the destination. Registers mapped to an SSR are not tracked,
@@ -700,7 +767,6 @@ bool SnitchFpSs::check_operands(iss_insn_t *insn, SnitchFpSsEntry &entry)
         if (ssr_enabled && this->is_ssr_mapped(lid, is_load_dest))
         {
             if (darg->type == ISS_DECODER_ARG_TYPE_IN_REG) ssr_reads |= 1 << lid;
-            else ssr_writes |= 1 << lid;
         }
         else if (this->is_chained(lid))
         {
@@ -724,10 +790,6 @@ bool SnitchFpSs::check_operands(iss_insn_t *insn, SnitchFpSsEntry &entry)
         {
             return false;
         }
-        if (((ssr_writes >> i) & 1) && !this->iss.arch.ssr.streamers[i]->can_write())
-        {
-            return false;
-        }
     }
 
     if (entry.kind == SNITCH_FPSS_LOAD || entry.kind == SNITCH_FPSS_STORE)
@@ -735,7 +797,16 @@ bool SnitchFpSs::check_operands(iss_insn_t *insn, SnitchFpSsEntry &entry)
         if (this->lsu_free == NULL || this->lsu_denied != NULL) return false;
     }
 
-    if (insn->resource_bandwidth && this->divsqrt_ready > cycle) return false;
+    if (entry.kind != SNITCH_FPSS_LOAD && entry.kind != SNITCH_FPSS_STORE)
+    {
+        // Room in the pipeline of the group, whose operations may be waiting
+        // for the output
+        int nb_ops = 0;
+        for (SnitchFpuOp &op: this->fpu_ops) nb_ops += op.group == entry.group;
+        if (nb_ops >= (entry.latency > 1 ? entry.latency : 1)) return false;
+        // The divider is not pipelined
+        if (entry.group == SNITCH_FPU_DIVSQRT && nb_ops > 0) return false;
+    }
 
     // COPIFT queues: the integer operand is there, room for the result
     if (entry.kind == SNITCH_FPSS_FROM_INT && this->iss.arch.copift_enabled)
@@ -765,8 +836,19 @@ bool SnitchFpSs::issue_entry(int index, int offset, int stagger_mask, bool last)
 
     int64_t done = cycle + entry.latency;
 
+    bool is_mem = entry.kind == SNITCH_FPSS_LOAD || entry.kind == SNITCH_FPSS_STORE;
+    SnitchFpuOp &op = this->current_op;
+    op = {};
+    op.group = entry.group;
+    op.due = done;
+    op.reg = -1;
+    op.sc_slot = -1;
+    op.ssr = -1;
+    op.entry = last ? entry.entry : NULL;
+    op.to_int = entry.kind == SNITCH_FPSS_TO_INT;
+    op.to_f2i = entry.to_f2i;
+
     this->issue_id++;
-    this->result_cycle = done;
     this->current_addr = entry.int_value;
     this->current_entry = last ? entry.entry : NULL;
     this->current_caq_release = entry.caq_pending;
@@ -825,10 +907,8 @@ bool SnitchFpSs::issue_entry(int index, int offset, int stagger_mask, bool last)
         uint64_t *regs = this->iss.regfile.dbt_regs();
         uint64_t saved = regs[rd];
         entry.handler(&this->iss, insn, insn->addr);
-        int64_t ready = done + CONFIG_GVSOC_ISS_SNITCH_RESP_LATENCY;
-        std::deque<SnitchCopiftValue> &f2i = this->iss.arch.f2i;
-        if (!f2i.empty() && f2i.back().ready > ready) ready = f2i.back().ready;
-        f2i.push_back({(iss_reg_t)regs[rd], ready});
+        // Ready when it goes out of the FPU
+        this->iss.arch.f2i.push_back({(iss_reg_t)regs[rd], INT64_MAX});
         regs[rd] = saved;
     }
     else
@@ -844,8 +924,9 @@ bool SnitchFpSs::issue_entry(int index, int offset, int stagger_mask, bool last)
     }
 #endif
 
-    // Result timing. The loads set it from their access.
-    if (entry.kind != SNITCH_FPSS_LOAD)
+    // The result is there when it goes out of the FPU. The loads and stores
+    // are terminated by the FP LSU.
+    if (!is_mem)
     {
         bool ssr_enabled = this->iss.arch.ssr.is_enabled();
         for (int i = 0; i < insn->decoder_item->u.insn.nb_args; i++)
@@ -853,50 +934,26 @@ bool SnitchFpSs::issue_entry(int index, int offset, int stagger_mask, bool last)
             iss_decoder_arg_t *darg = &insn->decoder_item->u.insn.args[i];
             if (darg->type == ISS_DECODER_ARG_TYPE_OUT_REG && (darg->flags & ISS_DECODER_ARG_FLAG_FREG))
             {
-                int lid = insn->args[i].u.reg.index - ISS_NB_REGS;
+                int reg = insn->args[i].u.reg.index;
+                int lid = reg - ISS_NB_REGS;
                 if (ssr_enabled && this->is_ssr_mapped(lid, false))
                 {
                     continue;
                 }
+                op.reg = lid;
                 if (this->is_chained(lid))
                 {
-                    this->sc_fifo[lid].push_back({
-                        this->iss.regfile.Regfile::get_freg(insn->args[i].u.reg.index),
-                        done + CONFIG_GVSOC_ISS_SNITCH_RESULT_LATENCY, this->sc_slot_id++});
+                    op.sc_slot = this->sc_slot_id++;
+                    this->sc_fifo[lid].push_back({this->iss.regfile.Regfile::get_freg(reg),
+                        INT64_MAX, op.sc_slot});
                 }
                 else
                 {
-                    this->fp_ready[lid] = done + CONFIG_GVSOC_ISS_SNITCH_RESULT_LATENCY;
+                    this->fp_ready[lid] = INT64_MAX;
                 }
             }
         }
-    }
-
-    if (insn->resource_bandwidth)
-    {
-        this->divsqrt_ready = done;
-    }
-
-    if (last)
-    {
-        switch (entry.kind)
-        {
-            // Terminated by the FP LSU
-            case SNITCH_FPSS_LOAD:
-            case SNITCH_FPSS_STORE:
-                break;
-
-            // The integer result goes back through the offload response, or
-            // to F2I
-            case SNITCH_FPSS_TO_INT:
-                this->complete_at(entry.entry, done + CONFIG_GVSOC_ISS_SNITCH_RESP_LATENCY,
-                    entry.to_f2i);
-                break;
-
-            default:
-                this->complete_at(entry.entry, done);
-                break;
-        }
+        this->fpu_ops.push_back(op);
     }
 
     return true;
@@ -913,7 +970,7 @@ void SnitchFpSs::lsu_send(SnitchFpLsuReq *req)
         this->fsm_event.enable();
         if (req->req.get_opcode() == vp::IoReqOpcode::READ)
         {
-            SnitchFpSsChainSlot *slot = this->sc_find_slot(req);
+            SnitchFpSsChainSlot *slot = this->sc_find_slot(req->reg - ISS_NB_REGS, req->sc_slot);
             if (slot != NULL)
             {
                 slot->ready = req->timestamp + CONFIG_GVSOC_ISS_SNITCH_RESULT_LATENCY;
@@ -1010,7 +1067,7 @@ void SnitchFpSs::lsu_end(SnitchFpLsuReq *req)
     {
         int lid = req->reg - ISS_NB_REGS;
         int64_t ready = this->iss.clock.get_cycles() + CONFIG_GVSOC_ISS_SNITCH_RESULT_LATENCY;
-        SnitchFpSsChainSlot *slot = this->sc_find_slot(req);
+        SnitchFpSsChainSlot *slot = this->sc_find_slot(req->reg - ISS_NB_REGS, req->sc_slot);
         if (slot != NULL)
         {
             // Into the slot of the chained register, read in order
@@ -1096,12 +1153,12 @@ void SnitchFpSs::sc_pop_sources(iss_insn_t *insn, SnitchFpSsEntry &entry)
     }
 }
 
-SnitchFpSsChainSlot *SnitchFpSs::sc_find_slot(SnitchFpLsuReq *req)
+SnitchFpSsChainSlot *SnitchFpSs::sc_find_slot(int lid, int64_t id)
 {
-    if (req->sc_slot < 0) return NULL;
-    for (SnitchFpSsChainSlot &slot: this->sc_fifo[req->reg - ISS_NB_REGS])
+    if (id < 0) return NULL;
+    for (SnitchFpSsChainSlot &slot: this->sc_fifo[lid])
     {
-        if (slot.id == req->sc_slot) return &slot;
+        if (slot.id == id) return &slot;
     }
     return NULL;
 }

@@ -80,9 +80,13 @@ class SnitchV2Config(RiscvConfig):
         "(RTL lat_comp_fp64; the FP32 ones have their own)."
     ))
     fma_latency_fp32: int = cfg_field(default=2, dump=True, desc=(
-        "Pipeline depth of the FP32 add / mul / fma operations (RTL "
-        "lat_comp_fp32: 2 in cfg/default.json, 1 in the FP32_xdiv.json of the "
-        "PULP-SNITCH-SPATZ comparison)."
+        "Pipeline depth of the FP32 add / mul / fma operations: RTL "
+        "lat_comp_fp32 on an FP32 cluster (1 in the FP32_xdiv.json of the "
+        "PULP-SNITCH-SPATZ comparison), lat_comp_fp64 with FP64, the formats "
+        "sharing the pipeline of the deepest one."
+    ))
+    dotp_latency: int = cfg_field(default=3, dump=True, desc=(
+        "Pipeline depth of the FPU dot products and vector sums (RTL lat_sdotp)."
     ))
     noncomp_latency: int = cfg_field(default=1, dump=True, desc=(
         "Pipeline depth of the FPU non-computational operations (sign "
@@ -91,8 +95,12 @@ class SnitchV2Config(RiscvConfig):
     conv_latency: int = cfg_field(default=2, dump=True, desc=(
         "Pipeline depth of the FPU conversions."
     ))
-    divsqrt_latency: int = cfg_field(default=11, dump=True, desc=(
-        "Latency of the FPU divisions and square roots (not pipelined)."
+    divsqrt_latency: int = cfg_field(default=20, dump=True, desc=(
+        "Latency of the FPU divisions and square roots (not pipelined), for "
+        "ordinary operands: the RTL takes 7 cycles for a special one (0, NaN)."
+    ))
+    divsqrt_latency_fp32: int = cfg_field(default=13, dump=True, desc=(
+        "Same for the FP32 ones."
     ))
     fp_lsu_nb_outstanding: int = cfg_field(default=4, dump=True, desc=(
         "Outstanding FP loads and stores (RTL NumFPOutstandingLoads)."
@@ -150,6 +158,8 @@ class ArchSnitchV2(Arch):
             'NONCOMP_LATENCY': config.noncomp_latency,
             'CONV_LATENCY': config.conv_latency,
             'DIVSQRT_LATENCY': config.divsqrt_latency,
+            'DIVSQRT_LATENCY_FP32': config.divsqrt_latency_fp32,
+            'DOTP_LATENCY': config.dotp_latency,
             'FP_LSU_NB_OUTSTANDING': config.fp_lsu_nb_outstanding,
             'CAQ_DEPTH': config.caq_depth,
             'NB_SSRS': config.nb_ssrs,
@@ -227,7 +237,8 @@ class SnitchV2(RiscvCommon):
             config.frep_nest_depth, config.offload_latency, config.result_latency,
             config.resp_latency, config.fma_latency, config.fma_latency_fp32,
             config.noncomp_latency,
-            config.conv_latency, config.divsqrt_latency, config.fp_lsu_nb_outstanding,
+            config.conv_latency, config.divsqrt_latency, config.divsqrt_latency_fp32,
+            config.dotp_latency, config.fp_lsu_nb_outstanding,
             config.caq_depth, config.nb_ssrs, config.ssr_fifo_depth, config.ssr_data_width,
             config.lsu_nb_outstanding, config.lsu_nb_outstanding_loads, config.lsu_width,
             config.frep_max_inst]) + variant

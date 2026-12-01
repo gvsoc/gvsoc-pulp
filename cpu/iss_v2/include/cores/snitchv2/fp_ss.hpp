@@ -48,6 +48,21 @@ enum SnitchFpSsKind
 // Added to the kind in the decoder item block_id for the instructions going
 // around the sequencer buffer
 #define SNITCH_FPSS_BYPASS 0x10
+// Position of the operation group in the block_id
+#define SNITCH_FPSS_GROUP_SHIFT 5
+
+// Operation groups of the FPU, in the order of its output arbiter
+enum SnitchFpuGroup
+{
+    SNITCH_FPU_ADDMUL = 0,
+    SNITCH_FPU_DIVSQRT = 1,
+    SNITCH_FPU_NONCOMP = 2,
+    SNITCH_FPU_CONV = 3,
+    SNITCH_FPU_DOTP = 4,
+    SNITCH_FPU_NB_GROUPS = 5,
+};
+// Levels of the arbiter tree
+#define SNITCH_FPU_ARB_LEVELS 3
 
 // One instruction in the FP subsystem, from its offload to its last issue
 struct SnitchFpSsEntry
@@ -55,8 +70,9 @@ struct SnitchFpSsEntry
     // Instruction held in the integer core, terminated once executed
     InsnEntry *entry;
     SnitchFpSsKind kind;
-    // FPU latency
+    // FPU latency and operation group
     int latency;
+    int group;
     // Integer operand captured at offload: the access address of the FP
     // loads and stores, the repetition count of FREP, the integer input of
     // FROM_INT (whose register is int_reg).
@@ -82,13 +98,23 @@ struct SnitchFpSsEntry
     bool to_f2i;
 };
 
-// Termination of a held instruction
-struct SnitchFpSsCompletion
+// Operation in the FPU
+struct SnitchFpuOp
 {
-    int64_t cycle;
+    int group;
+    // Cycle at which it has gone through the pipeline of its group
+    int64_t due;
+    // FP register written, -1 if none, and its scalar chaining slot
+    int reg;
+    int64_t sc_slot;
+    // SSR written, -1 if none, and the value
+    int ssr;
+    uint64_t value;
+    // Held instruction to terminate, NULL if it is not its last execution
     InsnEntry *entry;
-    // Its integer register is not pending in the core (result to F2I)
-    bool keep_scoreboard;
+    // Integer result, to the register file or to the F2I queue
+    bool to_int;
+    bool to_f2i;
 };
 
 // FP load or store of the FP LSU
@@ -159,7 +185,12 @@ struct SnitchFpSsLoop
  * re-issue their body from the buffer, the inner bodies being one instruction
  * each of the outer ones, with the staggered register offsets of the innermost
  * loop. The instruction executes functionally at
- * issue; the result timing is carried by the scoreboard.
+ * issue; its result is readable once it goes out of the FPU.
+ *
+ * The FPU has a pipeline per operation group, of its own depth, and one
+ * output: a result waits in its pipeline while another group has it
+ * (round-robin), or while the FIFO of the SSR it writes is full, and then
+ * blocks the issue of its group.
  *
  * The registers of the scalar chaining mask (sc CSR) are FIFOs: each write
  * appends its value, each instruction reading the register takes the oldest
@@ -203,9 +234,8 @@ public:
 
     vp::Trace trace;
 
-    // Cycle at which the result of the instruction being executed is
-    // available, used for the SSR writes
-    int64_t result_cycle;
+    // Operation of the instruction being executed, whose SSR write goes there
+    SnitchFpuOp current_op;
     // Identifies the instruction being executed, for the SSR reads
     int64_t issue_id;
 
@@ -222,7 +252,8 @@ private:
     iss_insn_t *get_stagger_insn(SnitchFpSsEntry &entry, iss_insn_t *insn, int offset,
         int stagger_mask);
     bool check_operands(iss_insn_t *insn, SnitchFpSsEntry &entry);
-    void complete_at(InsnEntry *entry, int64_t cycle, bool keep_scoreboard=false);
+    // Takes the result going out of the FPU at this cycle, if any
+    void fpu_output(int64_t cycle);
     void pop_entry();
     void lsu_send(SnitchFpLsuReq *req);
     void lsu_end(SnitchFpLsuReq *req);
@@ -262,9 +293,7 @@ private:
     // Take the oldest values of the chained registers the instruction reads
     void sc_pop_sources(iss_insn_t *insn, SnitchFpSsEntry &entry);
     // Slot of a load to a chained register, NULL if there is none (anymore)
-    SnitchFpSsChainSlot *sc_find_slot(SnitchFpLsuReq *req);
-    // Cycle at which the FPU division / square root is free again
-    int64_t divsqrt_ready;
+    SnitchFpSsChainSlot *sc_find_slot(int lid, int64_t id);
 
     // FREP loop nest: the configured loops, outermost first, whether it is
     // being executed (its body is then at the head of the queue), the loop of
@@ -277,7 +306,10 @@ private:
     bool nest_received_all;
     int stagger_cnt;
 
-    std::vector<SnitchFpSsCompletion> completions;
+    // Operations in the FPU, in issue order, and round-robin pointer of its
+    // output
+    std::vector<SnitchFpuOp> fpu_ops;
+    int fpu_rr;
 
     // FP LSU
     vp::IoMaster lsu_itf{&SnitchFpSs::lsu_retry, &SnitchFpSs::lsu_response};

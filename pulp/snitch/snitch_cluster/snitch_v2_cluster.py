@@ -102,7 +102,8 @@ class ClusterArch(Tree):
         self.paper = Value(self, 'paper', 0, cast=int,
             description='Timing of the PULP-SNITCH-SPATZ comparison cluster '
                 '(16 banks, 1-cycle FP32 FMA pipeline, 8 KiB icache), 0 or 1')
-        self.fma_latency_fp32 = 1 if self.paper else 2
+        # (with FP64, the FMA is as deep for FP32)
+        self.fma_latency_fp32 = 1 if self.paper else 2 if self.fp32 else 3
         self.icache_size = 8 * 1024 if self.paper else 16 * 1024
         self.isa = isa
         # The last core is the DMA core, it has no SSR

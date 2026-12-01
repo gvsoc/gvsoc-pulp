@@ -22,7 +22,8 @@ class Iss;
 #define SNITCH_WRITES_REGFILE 1000
 
 /**
- * @brief Core side of the integer multiplications and divisions.
+ * @brief Core side of the integer multiplications and divisions, and register
+ * file write-back of the offloaded instructions.
  *
  * The Snitch core has no multiplier nor divider: it offloads these
  * instructions to a unit its cluster shares between the cores (RTL snitch_ipu
@@ -56,6 +57,10 @@ public:
         return !this->cut.empty() && this->cut.front()->cycle < cycle - 1;
     }
 
+    // Result of an offloaded instruction coming back this cycle: written to
+    // the register file once through the response cut
+    void result(InsnEntry *entry);
+
     // An instruction of the core writes the register file this cycle
     inline void write_port_used(int64_t cycle) { this->write_cycle = cycle; }
 
@@ -71,7 +76,7 @@ private:
     // Requests the unit has not accepted yet
     std::deque<SnitchIpuReq *> cut;
     // Results in the response cut, waiting for the register file
-    std::deque<SnitchIpuReq *> results;
+    std::deque<InsnEntry *> results;
     vp::ClockEvent release_event;
     // Last cycle in which an instruction of the core wrote the register file
     int64_t write_cycle;
