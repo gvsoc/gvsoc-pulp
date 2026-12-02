@@ -97,6 +97,11 @@ class SnitchV2Config(RiscvConfig):
     fp_lsu_nb_outstanding: int = cfg_field(default=4, dump=True, desc=(
         "Outstanding FP loads and stores (RTL NumFPOutstandingLoads)."
     ))
+    frep_max_inst: bool = cfg_field(default=False, dump=True, desc=(
+        "The body size field of FREP is the number of instructions minus one "
+        "(older Snitch clusters), instead of the number of "
+        "instructions."
+    ))
     caq_depth: int = cfg_field(default=8, dump=True, desc=(
         "Entries of the consistency address queue: FP loads and stores "
         "offloaded and not done yet, on which the integer memory accesses to "
@@ -149,6 +154,7 @@ class ArchSnitchV2(Arch):
             'NB_SSRS': config.nb_ssrs,
             'SSR_FIFO_DEPTH': config.ssr_fifo_depth,
             'SSR_DATA_WIDTH': config.ssr_data_width,
+            'FREP_MAX_INST': int(config.frep_max_inst),
         }
         for name, value in defines.items():
             iss.isa.add_define(f'CONFIG_GVSOC_ISS_SNITCH_{name}', value)
@@ -210,7 +216,10 @@ def _isa_setup(isa: Isa):
 class SnitchV2(RiscvCommon):
     """Snitch integer core + FP subsystem (FPU sequencer, FREP, SSRs)."""
 
-    def __init__(self, parent: Component, name: str, config: SnitchV2Config):
+    def __init__(self, parent: Component, name: str, config: SnitchV2Config, variant: str='',
+            variant_modules: dict[str, IssModule]|None=None):
+        """variant names a core derived from this one, with its own modules
+        (added to the ones of SnitchV2, or replacing them)."""
 
         # The parameters are compiled into the ISS through the ISA header
         isa_key = config.isa + '_' + '_'.join(str(v) for v in [config.seq_buffer_size,
@@ -219,7 +228,8 @@ class SnitchV2(RiscvCommon):
             config.noncomp_latency,
             config.conv_latency, config.divsqrt_latency, config.fp_lsu_nb_outstanding,
             config.caq_depth, config.nb_ssrs, config.ssr_fifo_depth, config.ssr_data_width,
-            config.lsu_nb_outstanding, config.lsu_nb_outstanding_loads, config.lsu_width])
+            config.lsu_nb_outstanding, config.lsu_nb_outstanding_loads, config.lsu_width,
+            config.frep_max_inst]) + variant
         isa_instance: Isa | None = _isa_instances.get(isa_key)
 
         if isa_instance is None:
@@ -245,6 +255,9 @@ class SnitchV2(RiscvCommon):
                          nb_outstanding_loads=config.lsu_nb_outstanding_loads,
                          width=config.lsu_width, in_order=True),
         }
+
+        if variant_modules is not None:
+            modules.update(variant_modules)
 
         super().__init__(parent, name, config=config, isa=isa_instance, modules=modules)
 

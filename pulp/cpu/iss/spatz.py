@@ -62,8 +62,14 @@ class Spatz(RiscvCommon):
     def __init__(self,
             parent: Component,
             name: str,
-            config: SpatzConfig
+            config: SpatzConfig,
+            variant: str='',
+            variant_modules: dict[str, IssModule]|None=None,
+            variant_isa_setup=None
         ):
+        """variant names a core derived from this one, with its own modules
+        (added to the ones of Spatz, or replacing them) and a function called
+        on its ISA when it is created."""
 
         # The LSU flavour (io v1 vs io_v2) adds defines to the generated ISA,
         # so cores differing only by vlsu_v2 cannot share an Isa instance —
@@ -79,6 +85,7 @@ class Spatz(RiscvCommon):
         # And so is the fetch size
         if config.fetch_size != 16:
             isa_key += f'_fetch{config.fetch_size}'
+        isa_key += variant
         isa_instance: Isa | None = isa_instances.get(isa_key)
 
         if isa_instance is None:
@@ -90,6 +97,8 @@ class Spatz(RiscvCommon):
             isa_instances[isa_key] = isa_instance
 
             pulp.ara.ara_v2.extend_isa(isa_instance)
+            if variant_isa_setup is not None:
+                variant_isa_setup(isa_instance)
 
         modules: dict[str, IssModule] = {
             'arch': Arch('Spatz'),
@@ -120,6 +129,9 @@ class Spatz(RiscvCommon):
                                 width=config.lsu_width)
                           if config.vlsu_v2 else Lsu())
 
+        if variant_modules is not None:
+            modules.update(variant_modules)
+
         super().__init__(parent, name, config=config, isa=isa_instance, modules=modules)
 
         self.add_sources([
@@ -129,6 +141,7 @@ class Spatz(RiscvCommon):
         self._vlsu_v2 = config.vlsu_v2
 
         pulp.ara.ara_v2.attach(self, config.vlen, nb_lanes=config.nb_lanes, use_spatz=True,
+            spatz_nb_ports=config.nb_ports if config.nb_ports != 0 else None,
             lane_width=config.lane_width, vlsu_v2=config.vlsu_v2,
             nb_outstanding_reqs=config.nb_outstanding_reqs,
             nb_ipus=config.nb_ipus if config.nb_ipus != 0 else None)

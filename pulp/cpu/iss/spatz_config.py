@@ -38,6 +38,10 @@ class SpatzConfig(RiscvConfig):
     lane_width: int = cfg_field(default=8, dump=True, desc=(
         "Lane width in bytes. This sets the width of LSU and compute units."
     ))
+    nb_ports: int = cfg_field(default=0, dump=True, desc=(
+        "Number of VLSU memory ports. Defaults to the number of lanes when 0 "
+        "(RTL DOUBLE_BW: twice the lanes)."
+    ))
     vlsu_v2: bool = cfg_field(default=False, dump=True, desc=(
         "If True, use the io_v2 variant of the spatz VLSU (vp/itf/io_v2.hpp). "
         "Selecting this also forces the scalar data LSU to its v2 variant "

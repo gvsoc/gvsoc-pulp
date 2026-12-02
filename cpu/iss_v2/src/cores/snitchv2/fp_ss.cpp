@@ -439,9 +439,11 @@ void SnitchFpSs::frep_configure(iss_insn_t *insn, iss_reg_t nb_iter)
     SnitchFpSsLoop &loop = this->nest[this->nest_cnt++];
 
     // The body size field is the number of instructions, on the bits of the
-    // buffer index (0 for a full buffer)
+    // buffer index (0 for a full buffer), or that number minus one on older
+    // clusters
     loop.base_seq = this->next_seq;
-    loop.max_inst = (insn->uim[2] - 1) & (CONFIG_GVSOC_ISS_SNITCH_SEQ_BUFFER_SIZE - 1);
+    loop.max_inst = (insn->uim[2] - !CONFIG_GVSOC_ISS_SNITCH_FREP_MAX_INST) &
+        (CONFIG_GVSOC_ISS_SNITCH_SEQ_BUFFER_SIZE - 1);
     loop.max_iter = nb_iter & 0xFFFF;
     loop.stagger_max = insn->uim[1];
     loop.stagger_mask = insn->uim[0];
