@@ -101,6 +101,10 @@ class MagiaArch:
     # Snitch_Spatz
     SPATZ_ENABLE               = True
     SPATZ_BOOTROM_ADDR         = 0x1000_0000
+    # Cacheable code region of Spatz (SPATZ_SNITCH_PMA_CFG of magia_tile_pkg:
+    # INSTRRAM_ADDR_START, INSTRRAM_PMA_MASK 0xFFFF_8000)
+    SPATZ_CODE_BASE            = 0xCC00_0000
+    SPATZ_CODE_SIZE            = 0x0000_8000
     SPATZ_BOOTROM_SIZE         = 0x100
     # Spatz boot ROM image, given at run time (--attr magia_v4/spatz_romfile):
     # the SDK builds it (bin/bootrom/spatz_init.bin)
