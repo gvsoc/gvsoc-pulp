@@ -89,6 +89,13 @@ class MagiaArch:
     # Extra
     BYTES_PER_WORD      = 4
     TILE_WIDE_WIDTH     = 32        # WIDE_DATA_W / 8, the wide NoC channel and the iDMA data path
+
+    # NoC collectives (magia_pkg AXI_NOC_U_W): the AXI user bits of both NoC
+    # channels are {collective_mask (ADDR_W), collective_op}, a mask shaped
+    # like an address over the tile fields of the L1 addresses
+    COLLECTIVE_OP_BITS      = 4
+    COLLECTIVE_USER_WIDTH   = (32 + COLLECTIVE_OP_BITS + 7) // 8    # in bytes
+    COLLECTIVE_MASK_OFFSET  = 20        # tile X field of the L1 addresses
     TILE_CLK_FREQ       = 200 * (10 ** 6)
 
     # Snitch_Spatz
