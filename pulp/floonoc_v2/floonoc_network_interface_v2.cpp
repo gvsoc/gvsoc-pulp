@@ -766,11 +766,17 @@ void NetworkInterfaceV2::decode_collective(vp::IoReq *req, bool wide, int &coll_
     coll_op = op;
     coll_mask = floonoc_xy_node_id(mask_x, mask_y);
 
+    // The mask applies to the positions relative to the collective base
+    // (the RTL IDs, aligned on the mask with base_id): the same offset on
+    // both sides of an XOR cancels out only when it is aligned, so remove it.
     const FloonocMappingV2 *entry = this->get_entry(req->get_addr(), req->get_size());
     int self = this->cfg.node_id;
+    int base_x = this->cfg.collective_x_base, base_y = this->cfg.collective_y_base;
     bool self_in_set = entry != NULL &&
-        ((floonoc_xy_node_x(self) ^ floonoc_xy_node_x(entry->node_id)) & ~mask_x) == 0 &&
-        ((floonoc_xy_node_y(self) ^ floonoc_xy_node_y(entry->node_id)) & ~mask_y) == 0;
+        (((floonoc_xy_node_x(self) - base_x) ^ (floonoc_xy_node_x(entry->node_id) - base_x)) &
+            ~mask_x) == 0 &&
+        (((floonoc_xy_node_y(self) - base_y) ^ (floonoc_xy_node_y(entry->node_id) - base_y)) &
+            ~mask_y) == 0;
     if (op == FLOONOC_COLL_MULTICAST && self_in_set && !this->cfg.loopback)
     {
         // Without loopback (the RTL NoLoopback default), the source gets no
@@ -793,9 +799,13 @@ uint64_t NetworkInterfaceV2::mcast_target_addr(FloonocReqV2 *req)
     uint64_t addr_mask =
         ((uint64_t)floonoc_xy_node_x(req->coll_mask) << this->cfg.collective_x_offset) |
         ((uint64_t)floonoc_xy_node_y(req->coll_mask) << this->cfg.collective_y_offset);
+    // The fields of this node in the address: its position relative to the
+    // collective base (the RTL removes base_id from the ID)
     uint64_t own =
-        ((uint64_t)floonoc_xy_node_x(this->cfg.node_id) << this->cfg.collective_x_offset) |
-        ((uint64_t)floonoc_xy_node_y(this->cfg.node_id) << this->cfg.collective_y_offset);
+        ((uint64_t)(floonoc_xy_node_x(this->cfg.node_id) - this->cfg.collective_x_base) <<
+            this->cfg.collective_x_offset) |
+        ((uint64_t)(floonoc_xy_node_y(this->cfg.node_id) - this->cfg.collective_y_base) <<
+            this->cfg.collective_y_offset);
     uint64_t addr = (req->initiator_addr & ~addr_mask) | (own & addr_mask);
     const FloonocMappingV2 *entry = this->get_entry(addr, req->get_size());
     if (entry == NULL || entry->node_id != this->cfg.node_id)

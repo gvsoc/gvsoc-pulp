@@ -82,3 +82,15 @@ class RegDmaV3Config(Config):
         "16 in the upstream iDMA register file whatever the number of "
         "streams, at most 17. The entries of missing streams read as 0."
     ))
+
+    magia_user_regs: bool = cfg_field(default=False, desc=(
+        "User registers of the MAGIA iDMA fork (not upstream): user_high at "
+        "0x0C4 and user_low at 0x0C8 give the AXI user bits of the writes of "
+        "a transfer, {user_high, user_low[user_low_width-1:0]}, sent when "
+        "write.axi.user_width is set. Off: no user registers, as upstream."
+    ))
+
+    user_low_width: int = cfg_field(default=0, desc=(
+        "With magia_user_regs, the bits of user_low in the user field (the "
+        "RTL UserWidth - 32), from 1 to 32"
+    ))

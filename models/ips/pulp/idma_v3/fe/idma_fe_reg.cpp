@@ -34,6 +34,8 @@
 #define REG_DST_STRIDE_3    0x100
 #define REG_SRC_STRIDE_3    0x108
 #define REG_REPS_3          0x110
+#define REG_USER_HIGH       0x0C4
+#define REG_USER_LOW        0x0C8
 
 #define CONF_DECOUPLE_RW_BIT 0
 #define CONF_DECOUPLE_AW_BIT 1
@@ -90,19 +92,22 @@ IdmaFeReg::RegPort::RegPort(IdmaFeReg *top, int id)
     reps_2(*this, "reps_2", 32, true, 0),
     dst_stride_3(*this, "dst_stride_3", 32, true, 0),
     src_stride_3(*this, "src_stride_3", 32, true, 0),
-    reps_3(*this, "reps_3", 32, true, 0)
+    reps_3(*this, "reps_3", 32, true, 0),
+    user_high(*this, "user_high", 32, true, 0),
+    user_low(*this, "user_low", 32, true, 0)
 {
 }
 
 
 
 IdmaFeReg::IdmaFeReg(vp::Component *top, int nb_ports, int nb_streams, int nb_events,
-    int launch_bubble, int max_num_streams)
+    int launch_bubble, int max_num_streams, int user_low_width)
 :   Block(top, "fe"),
     trace_irq(*this, "irq", 1, vp::SignalCommon::ResetKind::HighZ),
     done_event(this, &IdmaFeReg::done_handler),
     launch_bubble(launch_bubble),
-    max_num_streams(max_num_streams)
+    max_num_streams(max_num_streams),
+    user_low_width(user_low_width)
 {
     this->traces.new_trace("trace", &this->trace, vp::DEBUG);
 
@@ -111,6 +116,14 @@ IdmaFeReg::IdmaFeReg(vp::Component *top, int nb_ports, int nb_streams, int nb_ev
     {
         this->trace.fatal("Invalid max_num_streams %d (streams: %d, at most %d)\n",
             max_num_streams, nb_streams, (REG_DST_ADDR - REG_STREAM_BASE) / 12);
+    }
+    // The user registers follow the arrays, the user field fits the 64 bits
+    // of the transfer's user
+    if (user_low_width > 0 && (REG_STREAM_BASE + 12 * max_num_streams > REG_USER_HIGH ||
+        user_low_width > 32))
+    {
+        this->trace.fatal("Invalid user registers (max_num_streams: %d, user_low_width: %d)\n",
+            max_num_streams, user_low_width);
     }
 
     for (int i = 0; i < nb_ports; i++)
@@ -279,6 +292,15 @@ vp::IoReqStatus IdmaFeReg::req(vp::Block *__this, vp::IoReq *req, int port_id)
         case REG_DST_STRIDE_3: reg = &port->dst_stride_3; break;
         case REG_SRC_STRIDE_3: reg = &port->src_stride_3; break;
         case REG_REPS_3:       reg = &port->reps_3; break;
+        case REG_USER_HIGH:
+        case REG_USER_LOW:
+            if (_this->user_low_width > 0)
+            {
+                reg = offset == REG_USER_HIGH ? &port->user_high : &port->user_low;
+                break;
+            }
+            // No user registers: invalid like any other offset
+            [[fallthrough]];
         default:
             _this->trace.force_warning("Invalid register access (port: %d, offset: 0x%lx)\n",
                 port_id, offset);
@@ -343,6 +365,13 @@ vp::IoReqStatus IdmaFeReg::launch(RegPort *port, int stream_id, uint32_t *rdata)
     req->dst_prot = (conf >> CONF_DST_PROT_BIT) & 0x7;
     req->decouple_rw = (conf >> CONF_DECOUPLE_RW_BIT) & 1;
     req->decouple_aw = (conf >> CONF_DECOUPLE_AW_BIT) & 1;
+    if (this->user_low_width > 0)
+    {
+        // The fork's frontend: {user_high, user_low[UserWidth-33:0]}
+        uint64_t low_mask = (1ULL << this->user_low_width) - 1;
+        req->user = ((uint64_t)port->user_high.get() << this->user_low_width) |
+            (port->user_low.get() & low_mask);
+    }
     req->id = id;
     req->stream = stream_id;
 
@@ -352,10 +381,10 @@ vp::IoReqStatus IdmaFeReg::launch(RegPort *port, int stream_id, uint32_t *rdata)
     this->trace.msg(vp::Trace::LEVEL_INFO, "Launching transfer (port: %d, stream: %d, id: %d, "
         "src: 0x%lx, dst: 0x%lx, length: 0x%lx, nd: %d, src_prot: %d, dst_prot: %d, "
         "src_stride_2: 0x%lx, dst_stride_2: 0x%lx, reps_2: %ld, src_stride_3: 0x%lx, "
-        "dst_stride_3: 0x%lx, reps_3: %ld)\n",
+        "dst_stride_3: 0x%lx, reps_3: %ld, user: 0x%lx)\n",
         port->id, stream_id, id, req->src, req->dst, req->length, req->nd, req->src_prot,
         req->dst_prot, req->src_stride[0], req->dst_stride[0], req->reps[0], req->src_stride[1],
-        req->dst_stride[1], req->reps[1]);
+        req->dst_stride[1], req->reps[1], req->user);
 
     // The RTL datapath is clock gated while the DMA is idle and only wakes
     // the cycle after a launch: charge that bubble on the first transfer

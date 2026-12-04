@@ -48,6 +48,13 @@ class IdmaBackend;
  *   0x0E8 / 0x0F0 / 0x0F8  dst stride 2 / src stride 2 / reps 2
  *   0x100 / 0x108 / 0x110  dst stride 3 / src stride 3 / reps 3
  *
+ * With user registers (user_low_width > 0, given with magia_user_regs of
+ * RegDmaV3Config: the register file of the MAGIA iDMA fork, not upstream),
+ * two more transfer registers give the AXI user bits of the writes of the
+ * transfer, user = {user_high, user_low[user_low_width-1:0]}:
+ *
+ *   0x0C4 / 0x0C8      user_high / user_low
+ *
  * N is the length of the STATUS / NEXT_ID / DONE_ID arrays of the register
  * file (max_num_streams): 16 in the upstream one, whatever the number of
  * streams, and the entries of missing streams read as 0.
@@ -100,8 +107,10 @@ public:
     /// @param launch_bubble Extra cycles of a launch from idle (clock gate).
     /// @param max_num_streams Length N of the STATUS / NEXT_ID / DONE_ID
     ///                      arrays, from nb_streams to 17.
+    /// @param user_low_width Bits of user_low in the user field of the
+    ///                      transfers (0: no user registers).
     IdmaFeReg(vp::Component *top, int nb_ports, int nb_streams, int nb_events, int launch_bubble,
-        int max_num_streams);
+        int max_num_streams, int user_low_width=0);
 
     /// Hardware reset; the block starts gated when the enable wire is bound.
     void reset(bool active) override;
@@ -134,6 +143,8 @@ private:
         vp::Register<uint32_t> dst_stride_3;
         vp::Register<uint32_t> src_stride_3;
         vp::Register<uint32_t> reps_3;
+        vp::Register<uint32_t> user_high;
+        vp::Register<uint32_t> user_low;
         /// A launch was denied on this port and waits for that stream.
         bool launch_pending = false;
         int pending_stream = 0;
@@ -177,4 +188,6 @@ private:
     int rr_port = 0;
     /// Length of the STATUS / NEXT_ID / DONE_ID arrays.
     int max_num_streams;
+    /// Bits of user_low in the user field, 0 without user registers.
+    int user_low_width;
 };

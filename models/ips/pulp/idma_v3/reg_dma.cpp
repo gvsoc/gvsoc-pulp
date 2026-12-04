@@ -61,7 +61,9 @@ private:
 
 RegDma::RegDma(vp::ComponentConf &config)
 :   vp::Component(config, this->cfg),
-    fe(this, 1, 1, 0, this->cfg.launch_bubble, this->cfg.max_num_streams),
+    fe(this, 1, 1, 0, this->cfg.launch_bubble, this->cfg.max_num_streams,
+        // The MAGIA fork's user registers, only with its option
+        this->cfg.magia_user_regs ? this->cfg.user_low_width : 0),
     me(this, "me", this->cfg.req_fifo_depth, this->cfg.nb_dims, this->fe.stream(0)),
     be(this, "be", backend_params(this->cfg), &this->me)
 {
@@ -70,6 +72,12 @@ RegDma::RegDma(vp::ComponentConf &config)
         && (this->cfg.read.protocol != IDMA_PROT_AXI || this->cfg.write.protocol != IDMA_PROT_AXI))
     {
         this->get_trace()->fatal("idma_v3: raw_coupling needs AXI on both sides\n");
+    }
+    if (this->cfg.magia_user_regs &&
+        (this->cfg.user_low_width < 1 || this->cfg.user_low_width > 32))
+    {
+        this->get_trace()->fatal("idma_v3: magia_user_regs needs a user_low_width from 1 to 32 "
+            "(got %d)\n", (int)this->cfg.user_low_width);
     }
 
     this->read_mgr = idma_new_read_manager(this, &this->be, backend_params(this->cfg),

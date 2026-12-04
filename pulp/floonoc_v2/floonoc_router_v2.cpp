@@ -582,9 +582,14 @@ uint32_t RouterV2::mcast_outputs(FloonocReqV2 *req)
     // floo_route_xymask, FwdMode: from the source, along its row (X) to the
     // columns of the set, then up and down them (Y), ejected at every node
     // of the set (its ID matches the destination outside the mask bits).
-    int x = this->cfg.x, y = this->cfg.y;
-    int dst_x = floonoc_xy_node_x(req->dest_id), dst_y = floonoc_xy_node_y(req->dest_id);
-    int src_x = floonoc_xy_node_x(req->src_id), src_y = floonoc_xy_node_y(req->src_id);
+    // Positions relative to the collective base, on which the mask applies
+    // (the RTL IDs are aligned on it, see collective_x_base)
+    int base_x = this->cfg.collective_x_base, base_y = this->cfg.collective_y_base;
+    int x = this->cfg.x - base_x, y = this->cfg.y - base_y;
+    int dst_x = floonoc_xy_node_x(req->dest_id) - base_x;
+    int dst_y = floonoc_xy_node_y(req->dest_id) - base_y;
+    int src_x = floonoc_xy_node_x(req->src_id) - base_x;
+    int src_y = floonoc_xy_node_y(req->src_id) - base_y;
     int mask_x = floonoc_xy_node_x(req->coll_mask), mask_y = floonoc_xy_node_y(req->coll_mask);
     int max_x = dst_x | mask_x, min_x = dst_x & ~mask_x;
     int max_y = dst_y | mask_y, min_y = dst_y & ~mask_y;
@@ -616,9 +621,14 @@ uint32_t RouterV2::reduction_inputs(FloonocReqV2 *req)
     // destination (dest_id) on XY routes, along the rows of the set first,
     // then down the column of the destination. The inputs are named after
     // the neighbour they come from.
-    int x = this->cfg.x, y = this->cfg.y;
-    int dst_x = floonoc_xy_node_x(req->dest_id), dst_y = floonoc_xy_node_y(req->dest_id);
-    int src_x = floonoc_xy_node_x(req->src_id), src_y = floonoc_xy_node_y(req->src_id);
+    // Positions relative to the collective base, on which the mask applies
+    // (the RTL IDs are aligned on it, see collective_x_base)
+    int base_x = this->cfg.collective_x_base, base_y = this->cfg.collective_y_base;
+    int x = this->cfg.x - base_x, y = this->cfg.y - base_y;
+    int dst_x = floonoc_xy_node_x(req->dest_id) - base_x;
+    int dst_y = floonoc_xy_node_y(req->dest_id) - base_y;
+    int src_x = floonoc_xy_node_x(req->src_id) - base_x;
+    int src_y = floonoc_xy_node_y(req->src_id) - base_y;
     int mask_x = floonoc_xy_node_x(req->coll_mask), mask_y = floonoc_xy_node_y(req->coll_mask);
     bool in_x = ((x ^ src_x) & ~mask_x) == 0;
     bool in_y = ((y ^ src_y) & ~mask_y) == 0;

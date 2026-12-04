@@ -117,6 +117,14 @@ class FloonocRouterV2Config(Config):
         "RTL NoLoopback = 0), needed by the reductions, whose destination is "
         "a member"
     ))
+    collective_x_base: int = cfg_field(default=0, dump=True, desc=(
+        "X of the nodes whose collective X field is 0: a multicast mask "
+        "applies to x - collective_x_base (the RTL mask_x base_id, which "
+        "aligns the IDs of the nodes on the mask)"
+    ))
+    collective_y_base: int = cfg_field(default=0, dump=True, desc=(
+        "Y of the nodes whose collective Y field is 0 (mask_y base_id)"
+    ))
     reduction_latency: int = cfg_field(default=1, dump=True, desc=(
         "Cycles the ALU of the sequential (integer) reductions adds to the "
         "write data it reduces (the RTL floo_reduction_alu, its output cut)"
@@ -142,11 +150,13 @@ class FloonocRouterV2Config(Config):
 
     @staticmethod
     def xy(x: int, y: int, dim_x: int, dim_y: int, queue_size: int=2,
-            loopback: bool=False) -> FloonocRouterV2Config:
+            loopback: bool=False, collective_x_base: int=0,
+            collective_y_base: int=0) -> FloonocRouterV2Config:
         """Config of an XY-routed mesh router, with the five direction ports."""
         config = FloonocRouterV2Config(route_algo=ROUTE_XY, x=x, y=y, dim_x=dim_x,
             dim_y=dim_y, router_min_x=0, router_max_x=dim_x - 1, queue_size=queue_size,
-            loopback=loopback)
+            loopback=loopback, collective_x_base=collective_x_base,
+            collective_y_base=collective_y_base)
         for name in _DIR_NAMES:
             config.add_port(name)
         return config
@@ -215,6 +225,12 @@ class FloonocNetworkInterfaceV2Config(Config):
         "Address bit of the node Y field (CollectiveSam mask_y offset)"
     ))
     collective_y_len: int = cfg_field(default=0, dump=True, desc="Bits of the node Y field")
+    collective_x_base: int = cfg_field(default=0, dump=True, desc=(
+        "X of the nodes whose X field is 0 (CollectiveSam mask_x base_id)"
+    ))
+    collective_y_base: int = cfg_field(default=0, dump=True, desc=(
+        "Y of the nodes whose Y field is 0 (mask_y base_id)"
+    ))
     mappings: list[FloonocMappingV2] = cfg_field(default_factory=list, init=False, desc=(
         "Memory map of the NoC, the same list for all its NIs (FloonocMemoryMapV2)"
     ))
@@ -265,7 +281,10 @@ class FlooNocV2Collective:
     source's outside them (the members of a reduction, all writing to the
     same address of one of them). The mask applies to the node X and Y
     fields of the addresses: x_len bits at x_offset, y_len bits at y_offset,
-    the node at mesh position (x, y) owning the addresses with those values.
+    the node at mesh position (x, y) owning the addresses with the values
+    x - x_base and y - y_base (the RTL base_id: on the RTL the IDs are aligned
+    on the mask, here the node positions may start anywhere, e.g. after a
+    column of memory NIs).
 
     wide_multicast: multicast of the wide writes; narrow_multicast: of the
     narrow ones; narrow_reduction: barrier (LsbAnd) and integer reductions of
@@ -275,7 +294,8 @@ class FlooNocV2Collective:
 
     def __init__(self, user_width: int, x_offset: int, x_len: int, y_offset: int, y_len: int,
             wide_multicast: bool=True, narrow_multicast: bool=False,
-            narrow_reduction: bool=False, loopback: bool=False):
+            narrow_reduction: bool=False, loopback: bool=False, x_base: int=0,
+            y_base: int=0):
         if narrow_reduction and not loopback:
             raise RuntimeError('FlooNoC reductions need the loopback')
         self.user_width = user_width
@@ -287,6 +307,8 @@ class FlooNocV2Collective:
         self.narrow_multicast = narrow_multicast
         self.narrow_reduction = narrow_reduction
         self.loopback = loopback
+        self.x_base = x_base
+        self.y_base = y_base
 
     @property
     def wide_user_width(self) -> int:
@@ -302,7 +324,8 @@ class FlooNocV2Collective:
             narrow_user_width=self.narrow_user_width, narrow_multicast=self.narrow_multicast,
             narrow_reduction=self.narrow_reduction, loopback=self.loopback,
             collective_x_offset=self.x_offset, collective_x_len=self.x_len,
-            collective_y_offset=self.y_offset, collective_y_len=self.y_len)
+            collective_y_offset=self.y_offset, collective_y_len=self.y_len,
+            collective_x_base=self.x_base, collective_y_base=self.y_base)
 
 
 class FloonocRouterV2(gvsoc.systree.Component):
@@ -451,7 +474,9 @@ class FlooNocV2MeshFabric:
     def _router_config(self, x: int, y: int) -> FloonocRouterV2Config:
         return FloonocRouterV2Config.xy(x, y, self.dim_x, self.dim_y,
             queue_size=self.router_input_queue_size,
-            loopback=self.collective is not None and self.collective.loopback)
+            loopback=self.collective is not None and self.collective.loopback,
+            collective_x_base=self.collective.x_base if self.collective is not None else 0,
+            collective_y_base=self.collective.y_base if self.collective is not None else 0)
 
     def _ni_config(self, x: int, y: int) -> FloonocNetworkInterfaceV2Config:
         return FloonocNetworkInterfaceV2Config(node_id=xy_node_id(x, y),
