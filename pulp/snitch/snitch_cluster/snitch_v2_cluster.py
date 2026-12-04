@@ -233,9 +233,10 @@ class SnitchCluster(gvsoc.systree.Component):
         # flight (NUM_AXI_OUTSTANDING).
         l0_caches = []
         for core_id in range(0, arch.nb_core):
+            # L0_EARLY_TAG_WIDTH of snitch_hive.sv: PageShift - log2(line bytes)
             l0_caches.append(SnitchIcacheL0(self, f'l0_icache_{core_id}',
                 line_count=8, line_width=512, cacheable_base=arch.cacheable.base,
-                cacheable_size=arch.cacheable.size))
+                cacheable_size=arch.cacheable.size, early_tag_width=12 - 6))
         # 2 ways of 512-bit lines, icache_size in all
         l1_icache = SnitchIcacheL1(self, 'l1_icache', line_count=arch.icache_size // (2 * 64), way_count=2,
             line_width=512, nr_fetch_ports=arch.nb_core, num_axi_outstanding=2,

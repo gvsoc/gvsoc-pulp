@@ -49,6 +49,12 @@ class SnitchIcacheConfig(Config):
         "in one cycle and the data of the hitting way the next one, instead of "
         "the tags and data of all the ways at once. One more cycle for every "
         "lookup, hit or miss, still one lookup per cycle"))
+    l0_early_tag_width: int = cfg_field(default=-1, dump=True, desc=(
+        "L0: bits of the tag compared first, to select the line, the rest "
+        "only confirming the hit (L0_EARLY_TAG_WIDTH), -1 for the whole tag. "
+        "On a hit, the other lines matching on these bits are invalidated, so "
+        "two lines whose tags only differ above them cannot stay in the L0 "
+        "together. The clusters use PAGE_SHIFT - log2(line bytes)"))
     cacheable_base: int = cfg_field(default=0, dump=True, desc=(
         "Base of the cacheable window (the PMA of the cluster). The other "
         "fetches are forwarded through the refill port without touching the "
@@ -221,13 +227,17 @@ class SnitchIcacheL0(SnitchIcache):
         Line width in bits (LINE_WIDTH).
     cacheable_base, cacheable_size : int
         Cacheable window (PMA), size 0 for everything cacheable.
+    early_tag_width : int
+        Bits of the tag selecting the line (L0_EARLY_TAG_WIDTH), -1 for the
+        whole tag.
     """
 
     def __init__(self, parent: Component, name: str, line_count: int, line_width: int,
-            cacheable_base: int=0, cacheable_size: int=0):
+            cacheable_base: int=0, cacheable_size: int=0, early_tag_width: int=-1):
         super().__init__(parent, name, config=SnitchIcacheConfig(level=0,
             line_count=line_count, line_width=line_width,
-            cacheable_base=cacheable_base, cacheable_size=cacheable_size))
+            cacheable_base=cacheable_base, cacheable_size=cacheable_size,
+            l0_early_tag_width=early_tag_width))
 
 
 class SnitchIcacheL1(SnitchIcache):

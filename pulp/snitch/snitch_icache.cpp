@@ -19,7 +19,13 @@
  *     cache; the prefetch takes the refill slot and evicts its line at once,
  *     and its request goes out the next cycle. The target is the first
  *     statically-taken branch or JAL of the fetched line from the fetch
- *     position, else the next line. See prefetch_target().
+ *     position, else the next line. See prefetch_target(). With
+ *     L0_EARLY_TAG_WIDTH, the line is selected on the low bits of the tag
+ *     only, the rest confirming the hit: on a hit, the other lines matching
+ *     on those bits are invalidated (no prefetch decided then), and on a
+ *     miss the evictor skips the line matching on them, if only one does.
+ *     Two lines whose tags only differ above them cannot stay in the L0
+ *     together.
  *   - L1 (snitch_icache_lookup and snitch_icache_handler), shared: LINE_COUNT
  *     sets of WAY_COUNT ways, one input port per L0 (NR_FETCH_PORTS), one
  *     lookup per cycle granted round-robin among them and answered in its
@@ -114,6 +120,15 @@ private:
     void send_prefetch();
     cache_line_t *get_line(vp::IoReq *req, unsigned int *line_index,
                             unsigned int *tag, unsigned int *line_offset);
+    // L0 early tag (L0_EARLY_TAG_WIDTH): the low bits of the tag the RTL
+    // compares first, to select the line, the rest only confirming the hit.
+    // The valid line other than the given one matching tag on them, nullptr
+    // if none or several (one-hot hit_early, as the evictor checks it).
+    cache_line_t *early_hit_line(uint32_t tag, cache_line_t *exclude=nullptr);
+    // On an L0 hit, invalidate the other valid lines matching on the early
+    // tag only (flush_strb of a multi-hit). True if there was one, which also
+    // keeps the prefetcher from deciding.
+    bool early_multi_hit_flush(cache_line_t *hit_line, uint32_t tag);
 
     void enable(bool e);
     // Not flush(), which would override vp::Block::flush, called whenever the
@@ -128,6 +143,8 @@ private:
     unsigned int line_size_bits = 0;
     unsigned int nb_sets_bits = 0;
     unsigned int nb_sets = 0;
+    // Mask of the early tag bits of the L0, all ones for the whole tag
+    uint32_t early_tag_mask = ~0U;
 
     bool enabled = false;
 
@@ -338,6 +355,10 @@ SnitchIcache::SnitchIcache(vp::ComponentConf &config)
     this->line_bytes = this->cfg.line_width / 8;
     this->line_size_bits = ceil_log2(this->line_bytes);
     this->nb_sets_bits = ceil_log2(this->nb_sets);
+    if (!this->is_l1 && this->cfg.l0_early_tag_width >= 0 && this->cfg.l0_early_tag_width < 32)
+    {
+        this->early_tag_mask = (1U << this->cfg.l0_early_tag_width) - 1;
+    }
 
     this->traces.new_trace("trace", &this->trace, vp::DEBUG);
     this->traces.new_trace_event("port", &this->io_event, 32);
@@ -924,9 +945,15 @@ void SnitchIcache::miss_decide_handler(vp::Block *__this, vp::ClockEvent *event)
     SnitchIcache *_this = (SnitchIcache *)__this;
     cache_line_t *line = _this->miss_decide_line;
     _this->miss_decide_line = nullptr;
-    if (line != nullptr && line->tag == (_this->miss_decide_addr >> _this->line_size_bits))
+    uint32_t tag = _this->miss_decide_addr >> _this->line_size_bits;
+    if (line != nullptr && line->tag == tag)
     {
-        _this->decide_prefetch(line, _this->miss_decide_addr);
+        // A hit as any other: it invalidates the lines matching on the early
+        // tag only, and decides no prefetch then
+        if (!_this->early_multi_hit_flush(line, tag))
+        {
+            _this->decide_prefetch(line, _this->miss_decide_addr);
+        }
     }
 }
 
@@ -1045,7 +1072,10 @@ cache_line_t *SnitchIcache::refill(int line_index, unsigned int addr, unsigned i
     // refilled: queue the CPU req and back off. The victim is only chosen
     // once the refill can go, as the RTL L0 evicts nothing for a miss while
     // a refill is pending.
-    cache_line_t *line = this->refill_slot_available() ? this->refill_victim(line_index) : nullptr;
+    // The RTL L0 evictor skips the line hitting on the early tag, when it is
+    // the only one (evict_strb == hit_early)
+    cache_line_t *line = this->refill_slot_available() ?
+        this->refill_victim(line_index, this->early_hit_line(tag)) : nullptr;
     RefillSlot *slot = line != nullptr ? this->alloc_refill_slot() : nullptr;
     if (slot == nullptr)
     {
@@ -1203,6 +1233,54 @@ cache_line_t *SnitchIcache::get_line(vp::IoReq *req, unsigned int *line_index,
 }
 
 
+cache_line_t *SnitchIcache::early_hit_line(uint32_t tag, cache_line_t *exclude)
+{
+    if (this->is_l1 || this->early_tag_mask == ~0U)
+    {
+        return nullptr;
+    }
+    cache_line_t *found = nullptr;
+    for (unsigned int i = 0; i < this->nb_ways; i++)
+    {
+        cache_line_t *line = &this->lines[i];
+        // (a line being refilled is invalid, tag -1)
+        if (line != exclude && line->tag != (uint32_t)-1 &&
+            ((line->tag ^ tag) & this->early_tag_mask) == 0)
+        {
+            if (found != nullptr)
+            {
+                return nullptr;
+            }
+            found = line;
+        }
+    }
+    return found;
+}
+
+
+bool SnitchIcache::early_multi_hit_flush(cache_line_t *hit_line, uint32_t tag)
+{
+    if (this->is_l1 || this->early_tag_mask == ~0U)
+    {
+        return false;
+    }
+    bool multi_hit = false;
+    for (unsigned int i = 0; i < this->nb_ways; i++)
+    {
+        cache_line_t *line = &this->lines[i];
+        if (line != hit_line && line->tag != (uint32_t)-1 &&
+            ((line->tag ^ tag) & this->early_tag_mask) == 0)
+        {
+            this->trace.msg(vp::Trace::LEVEL_DEBUG, "Early tag multi-hit, invalidating line "
+                "(way: %d, addr: 0x%x)\n", i, line->tag << this->line_size_bits);
+            line->tag = -1;
+            multi_hit = true;
+        }
+    }
+    return multi_hit;
+}
+
+
 vp::IoReqStatus SnitchIcache::handle_req(vp::IoReq *req)
 {
     unsigned int line_index;
@@ -1232,6 +1310,9 @@ vp::IoReqStatus SnitchIcache::handle_req(vp::IoReq *req)
             // decides how to map this to an upstream status.
             return vp::IO_REQ_DENIED;
         }
+        // Refilled at once: the fetch hits it, the other lines matching on
+        // the early tag only are invalidated
+        this->early_multi_hit_flush(hit_line, tag);
     }
     else
     {
@@ -1243,8 +1324,12 @@ vp::IoReqStatus SnitchIcache::handle_req(vp::IoReq *req)
         {
             req->inc_latency(hit_line->timestamp - now);
         }
-        // The RTL prefetcher looks at every line the core fetches
-        this->decide_prefetch(hit_line, req->get_addr());
+        // The RTL prefetcher looks at every line the core fetches, but not
+        // on an early-tag multi-hit (hit_early_is_onehot)
+        if (!this->early_multi_hit_flush(hit_line, tag))
+        {
+            this->decide_prefetch(hit_line, req->get_addr());
+        }
     }
 
     if (data)
