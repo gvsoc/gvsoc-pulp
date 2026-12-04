@@ -192,10 +192,17 @@ class MagiaV4Tile(gvsoc.systree.Component):
 
         # Instruction cache of Spatz (i_spatz_cc_icache): fully associative
         # 8 x 256-bit L0, 32 sets x 2 ways x 256-bit L1, parallel lookup,
-        # 2 refills in flight
+        # 2 refills in flight. Its L0 selects the line on the tag bits below
+        # the page (L0_EARLY_TAG_WIDTH = PAGE_SHIFT - log2(32 bytes)), unlike
+        # the other caches of the tile (magia_tile_icache_wrap), which compare
+        # the whole tag. Only the code region is cacheable (the PMA of Spatz,
+        # SPATZ_SNITCH_PMA_CFG: INSTRRAM_ADDR_START, mask 0xFFFF8000), so the
+        # boot ROM fetches bypass it, and do not move its eviction LFSR
         snitch_spatz_i_cache = MagiaIcache(self, f'tile-{tid}-snitch-spatz-icache',
             nb_cores=1, l0_line_count=8, l1_line_count=32, l1_way_count=2,
-            line_width=256, serial_lookup=False, num_axi_outstanding=2)
+            line_width=256, serial_lookup=False, num_axi_outstanding=2,
+            l0_early_tag_width=12 - 5, cacheable_base=MagiaArch.SPATZ_CODE_BASE,
+            cacheable_size=MagiaArch.SPATZ_CODE_SIZE)
 
         # PULP cluster cores: hart ids after the control cores and Spatz of
         # all the tiles
