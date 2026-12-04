@@ -20,7 +20,7 @@
 
 The tile of the MAGIA RTL branch lb/Collectives-Parametrize-Magiav4, in its
 homogeneous configuration (RedMulE, Spatz and the PULP cluster in every
-tile), without the NoC collectives. What changes from magia_v3:
+tile), with the NoC collectives. What changes from magia_v3:
 
 - the control core and each cluster core have a data demux (RTL
   core_data_demux): the L1 of the tile, the reserved area and the stack go
@@ -53,7 +53,7 @@ from pulp.cpu.iss.spatz_config import SpatzConfig
 from pulp.light_redmule.light_redmule_v2 import LightRedmule
 from ips.pulp.idma_v3.reg_dma import RegDmaV3
 from ips.pulp.idma_v3.reg_dma_config import RegDmaV3Config
-from ips.pulp.idma_v3.protocol_config import (IdmaPortConfig, IdmaObiConfig,
+from ips.pulp.idma_v3.protocol_config import (IdmaPortConfig, IdmaObiConfig, IdmaAxiConfig,
     PROTOCOL_AXI, PROTOCOL_OBI)
 from pulp.chips.magia_common.stdout_probe.stdout_probe import StdoutProbe
 from pulp.chips.magia_common.event_unit.event_unit import MagiaEventUnit
@@ -69,6 +69,7 @@ from pulp.chips.magia_common.obi_cut.obi_cut import ObiCut
 from pulp.chips.magia_common.tcdm_interco.tcdm_interco import (MagiaTcdmInterco,
                                                           MagiaTcdmIntercoConfig)
 from pulp.chips.magia_v4.tile_ctrl.tile_ctrl import TileCtrl
+from pulp.chips.magia_v4.collective_gen.collective_gen import CollectiveGen
 
 
 class MagiaTileTcdm(gvsoc.systree.Component):
@@ -191,10 +192,17 @@ class MagiaV4Tile(gvsoc.systree.Component):
 
         # Instruction cache of Spatz (i_spatz_cc_icache): fully associative
         # 8 x 256-bit L0, 32 sets x 2 ways x 256-bit L1, parallel lookup,
-        # 2 refills in flight
+        # 2 refills in flight. Its L0 selects the line on the tag bits below
+        # the page (L0_EARLY_TAG_WIDTH = PAGE_SHIFT - log2(32 bytes)), unlike
+        # the other caches of the tile (magia_tile_icache_wrap), which compare
+        # the whole tag. Only the code region is cacheable (the PMA of Spatz,
+        # SPATZ_SNITCH_PMA_CFG: INSTRRAM_ADDR_START, mask 0xFFFF8000), so the
+        # boot ROM fetches bypass it, and do not move its eviction LFSR
         snitch_spatz_i_cache = MagiaIcache(self, f'tile-{tid}-snitch-spatz-icache',
             nb_cores=1, l0_line_count=8, l1_line_count=32, l1_way_count=2,
-            line_width=256, serial_lookup=False, num_axi_outstanding=2)
+            line_width=256, serial_lookup=False, num_axi_outstanding=2,
+            l0_early_tag_width=12 - 5, cacheable_base=MagiaArch.SPATZ_CODE_BASE,
+            cacheable_size=MagiaArch.SPATZ_CODE_SIZE)
 
         # PULP cluster cores: hart ids after the control cores and Spatz of
         # all the tiles
@@ -284,6 +292,13 @@ class MagiaV4Tile(gvsoc.systree.Component):
         # characters are written to the L2 (STDOUT_ADDR is in its window)
         stdout = StdoutProbe(self, f'tile-{tid}-stdout', width=MagiaArch.BYTES_PER_WORD,
             addr=MagiaArch.STDOUT_ADDR)
+
+        # Collective generator on the same port (collective_gen, TileCfg
+        # EnCollective): the writes to the 0xB collective window leave with
+        # the collective registers of tile_ctrl in their user bits
+        collective_gen = CollectiveGen(self, f'tile-{tid}-collective-gen',
+            width=MagiaArch.BYTES_PER_WORD, user_width=MagiaArch.COLLECTIVE_USER_WIDTH,
+            op_bits=MagiaArch.COLLECTIVE_OP_BITS)
 
         # Event unit of the control core (magia_isle: NB_CORES 1, NB_SW_EVT
         # 1, NB_BARR 2, NB_HW_MUT 1, DISP_FIFO_DEPTH 1, SOC_FIFO_DEPTH 8), with
@@ -455,7 +470,10 @@ class MagiaV4Tile(gvsoc.systree.Component):
         # Same on the AXI side: everything but the local L1 and the Spatz
         # boot ROM leaves the tile on the narrow NoC channel
         tile_xbar.o_MAP_DEFAULT(stdout.i_INPUT(), name="axi-to-off-tile")
-        stdout.o_OUTPUT(self.cut('axi-mst-cut-noc', self.__i_NARROW_OUTPUT(), narrow))
+        stdout.o_OUTPUT(collective_gen.i_INPUT())
+        collective_gen.o_OUTPUT(self.cut('axi-mst-cut-noc', self.__i_NARROW_OUTPUT(), narrow))
+        tile_ctrl.o_COLL_MASK(collective_gen.i_COLL_MASK())
+        tile_ctrl.o_COLL_OP(collective_gen.i_COLL_OP())
 
         # NoC narrow channel -> tile xbar
         self.__o_NARROW_INPUT(self.cut('axi-slv-cut-noc', tile_xbar.i_INPUT(AXI_IN_NOC), narrow))
@@ -560,8 +578,14 @@ class MagiaV4Tile(gvsoc.systree.Component):
         """Configuration of an iDMA channel (magia_tile_pkg.sv): a wide data
         path, one OBI port of the same width towards the TCDM, and the
         idma_reg32_3d register file of iDMA v0.6.4. ``axi_to_obi`` reads the
-        L2 on AXI and writes the TCDM on OBI, otherwise the other way round."""
-        axi = IdmaPortConfig(protocol=PROTOCOL_AXI)
+        L2 on AXI and writes the TCDM on OBI, otherwise the other way round.
+
+        The register file is the one of the iDMA fork of MAGIA, with the
+        user registers (MULTICAST_MASK and COLLECTIVE_SEL of the SDK): the
+        AXI writes of the OBI to AXI channel carry them in their user bits,
+        {collective_mask, collective_op}, the wide collectives."""
+        axi = IdmaPortConfig(protocol=PROTOCOL_AXI,
+            axi=IdmaAxiConfig(user_width=MagiaArch.COLLECTIVE_USER_WIDTH))
         obi = IdmaPortConfig(protocol=PROTOCOL_OBI,
             obi=IdmaObiConfig(port_width=MagiaArch.TILE_WIDE_WIDTH))
         return RegDmaV3Config(
@@ -571,6 +595,7 @@ class MagiaV4Tile(gvsoc.systree.Component):
             req_fifo_depth=MagiaDSE.TILE_IDMA_JOB_FIFO_DEPTH,
             nb_dims=3,
             max_num_streams=16,
+            magia_user_regs=True, user_low_width=MagiaArch.COLLECTIVE_OP_BITS,
             read=axi if axi_to_obi else obi,
             write=obi if axi_to_obi else axi)
 

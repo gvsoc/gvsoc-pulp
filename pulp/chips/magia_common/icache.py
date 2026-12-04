@@ -31,7 +31,10 @@ class MagiaIcache(gvsoc.systree.Component):
     ways in the L1, ``line_width`` bits per line, ``serial_lookup`` and
     ``num_axi_outstanding`` refills in flight in the L1. MAGIA ties
     enable_prefetching_i to 0 for all its instruction caches (magia_tile.sv),
-    so the L0 prefetcher is off.
+    so the L0 prefetcher is off. ``l0_early_tag_width`` is L0_EARLY_TAG_WIDTH,
+    -1 (the default of snitch_icache) for the whole tag. The fetches outside
+    ``cacheable_base`` / ``cacheable_size`` (the PMA, size 0 for everything
+    cacheable) bypass both levels.
 
     The flush input flushes every level, and the flush acknowledge is raised
     once all of them acknowledged.
@@ -39,19 +42,22 @@ class MagiaIcache(gvsoc.systree.Component):
 
     def __init__(self, parent: gvsoc.systree.Component, name: str, nb_cores: int,
             l0_line_count: int, l1_line_count: int, l1_way_count: int, line_width: int,
-            serial_lookup: bool, num_axi_outstanding: int):
+            serial_lookup: bool, num_axi_outstanding: int, l0_early_tag_width: int=-1,
+            cacheable_base: int=0, cacheable_size: int=0):
 
         super().__init__(parent, name)
 
         l1_cache = SnitchIcacheL1(self, 'l1', line_count=l1_line_count,
             way_count=l1_way_count, line_width=line_width, nr_fetch_ports=nb_cores,
-            num_axi_outstanding=num_axi_outstanding, serial_lookup=serial_lookup)
+            num_axi_outstanding=num_axi_outstanding, serial_lookup=serial_lookup,
+            cacheable_base=cacheable_base, cacheable_size=cacheable_size)
 
         flush_ack = And(self, 'flush_ack', nb_input=nb_cores+1)
 
         for i in range(0, nb_cores):
             l0_cache = SnitchIcacheL0(self, f'l0_{i}', line_count=l0_line_count,
-                line_width=line_width)
+                line_width=line_width, early_tag_width=l0_early_tag_width,
+                cacheable_base=cacheable_base, cacheable_size=cacheable_size)
             l0_cache.i_ENABLE_PREFETCHING().tie(False)
             self.__o_INPUT(i, l0_cache.i_INPUT())
             l0_cache.o_REFILL(l1_cache.i_INPUT(i))
