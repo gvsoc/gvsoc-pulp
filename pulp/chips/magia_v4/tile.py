@@ -20,7 +20,7 @@
 
 The tile of the MAGIA RTL branch lb/Collectives-Parametrize-Magiav4, in its
 homogeneous configuration (RedMulE, Spatz and the PULP cluster in every
-tile), without the NoC collectives. What changes from magia_v3:
+tile), with the NoC collectives. What changes from magia_v3:
 
 - the control core and each cluster core have a data demux (RTL
   core_data_demux): the L1 of the tile, the reserved area and the stack go
@@ -53,7 +53,7 @@ from pulp.cpu.iss.spatz_config import SpatzConfig
 from pulp.light_redmule.light_redmule_v2 import LightRedmule
 from ips.pulp.idma_v3.reg_dma import RegDmaV3
 from ips.pulp.idma_v3.reg_dma_config import RegDmaV3Config
-from ips.pulp.idma_v3.protocol_config import (IdmaPortConfig, IdmaObiConfig,
+from ips.pulp.idma_v3.protocol_config import (IdmaPortConfig, IdmaObiConfig, IdmaAxiConfig,
     PROTOCOL_AXI, PROTOCOL_OBI)
 from pulp.chips.magia_common.stdout_probe.stdout_probe import StdoutProbe
 from pulp.chips.magia_common.event_unit.event_unit import MagiaEventUnit
@@ -69,6 +69,7 @@ from pulp.chips.magia_common.obi_cut.obi_cut import ObiCut
 from pulp.chips.magia_common.tcdm_interco.tcdm_interco import (MagiaTcdmInterco,
                                                           MagiaTcdmIntercoConfig)
 from pulp.chips.magia_v4.tile_ctrl.tile_ctrl import TileCtrl
+from pulp.chips.magia_v4.collective_gen.collective_gen import CollectiveGen
 
 
 class MagiaTileTcdm(gvsoc.systree.Component):
@@ -285,6 +286,13 @@ class MagiaV4Tile(gvsoc.systree.Component):
         stdout = StdoutProbe(self, f'tile-{tid}-stdout', width=MagiaArch.BYTES_PER_WORD,
             addr=MagiaArch.STDOUT_ADDR)
 
+        # Collective generator on the same port (collective_gen, TileCfg
+        # EnCollective): the writes to the 0xB collective window leave with
+        # the collective registers of tile_ctrl in their user bits
+        collective_gen = CollectiveGen(self, f'tile-{tid}-collective-gen',
+            width=MagiaArch.BYTES_PER_WORD, user_width=MagiaArch.COLLECTIVE_USER_WIDTH,
+            op_bits=MagiaArch.COLLECTIVE_OP_BITS)
+
         # Event unit of the control core (magia_isle: NB_CORES 1, NB_SW_EVT
         # 1, NB_BARR 2, NB_HW_MUT 1, DISP_FIFO_DEPTH 1, SOC_FIFO_DEPTH 8), with
         # the control-core map of cluster_event_map: barriers, mutex and SoC
@@ -455,7 +463,10 @@ class MagiaV4Tile(gvsoc.systree.Component):
         # Same on the AXI side: everything but the local L1 and the Spatz
         # boot ROM leaves the tile on the narrow NoC channel
         tile_xbar.o_MAP_DEFAULT(stdout.i_INPUT(), name="axi-to-off-tile")
-        stdout.o_OUTPUT(self.cut('axi-mst-cut-noc', self.__i_NARROW_OUTPUT(), narrow))
+        stdout.o_OUTPUT(collective_gen.i_INPUT())
+        collective_gen.o_OUTPUT(self.cut('axi-mst-cut-noc', self.__i_NARROW_OUTPUT(), narrow))
+        tile_ctrl.o_COLL_MASK(collective_gen.i_COLL_MASK())
+        tile_ctrl.o_COLL_OP(collective_gen.i_COLL_OP())
 
         # NoC narrow channel -> tile xbar
         self.__o_NARROW_INPUT(self.cut('axi-slv-cut-noc', tile_xbar.i_INPUT(AXI_IN_NOC), narrow))
@@ -560,8 +571,14 @@ class MagiaV4Tile(gvsoc.systree.Component):
         """Configuration of an iDMA channel (magia_tile_pkg.sv): a wide data
         path, one OBI port of the same width towards the TCDM, and the
         idma_reg32_3d register file of iDMA v0.6.4. ``axi_to_obi`` reads the
-        L2 on AXI and writes the TCDM on OBI, otherwise the other way round."""
-        axi = IdmaPortConfig(protocol=PROTOCOL_AXI)
+        L2 on AXI and writes the TCDM on OBI, otherwise the other way round.
+
+        The register file is the one of the iDMA fork of MAGIA, with the
+        user registers (MULTICAST_MASK and COLLECTIVE_SEL of the SDK): the
+        AXI writes of the OBI to AXI channel carry them in their user bits,
+        {collective_mask, collective_op}, the wide collectives."""
+        axi = IdmaPortConfig(protocol=PROTOCOL_AXI,
+            axi=IdmaAxiConfig(user_width=MagiaArch.COLLECTIVE_USER_WIDTH))
         obi = IdmaPortConfig(protocol=PROTOCOL_OBI,
             obi=IdmaObiConfig(port_width=MagiaArch.TILE_WIDE_WIDTH))
         return RegDmaV3Config(
@@ -571,6 +588,7 @@ class MagiaV4Tile(gvsoc.systree.Component):
             req_fifo_depth=MagiaDSE.TILE_IDMA_JOB_FIFO_DEPTH,
             nb_dims=3,
             max_num_streams=16,
+            magia_user_regs=True, user_low_width=MagiaArch.COLLECTIVE_OP_BITS,
             read=axi if axi_to_obi else obi,
             write=obi if axi_to_obi else axi)
 

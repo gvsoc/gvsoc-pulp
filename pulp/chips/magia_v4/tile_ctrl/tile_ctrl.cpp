@@ -49,8 +49,8 @@
  *                           reads 1 once every core counted
  *   0x05C CLUSTER_RETURN    stored
  *
- * Collectives (obi_slave_ctrl_coll), registers only: the collectives are not
- * modelled
+ * Collectives (obi_slave_ctrl_coll), driven on coll_mask and coll_op to the
+ * collective generator of the tile's narrow NoC port (collective_gen)
  *   0x100 COLL_MASK
  *   0x104 COLL_OP           bits 3:0
  *
@@ -114,6 +114,8 @@ private:
     vp::WireMaster<uint64_t> cluster_entry_itf;
     vp::WireMaster<bool> cluster_done_itf;
     vp::WireMaster<bool> cluster_start_itf;
+    vp::WireMaster<uint32_t> coll_mask_itf;
+    vp::WireMaster<uint32_t> coll_op_itf;
 
     int nb_cluster_cores;
     // Register values, regs[offset / 4]
@@ -143,6 +145,8 @@ TileCtrl::TileCtrl(vp::ComponentConf &config)
     this->new_master_port("cluster_entry", &this->cluster_entry_itf);
     this->new_master_port("cluster_done", &this->cluster_done_itf);
     this->new_master_port("cluster_start", &this->cluster_start_itf);
+    this->new_master_port("coll_mask", &this->coll_mask_itf);
+    this->new_master_port("coll_op", &this->coll_op_itf);
 }
 
 void TileCtrl::reset(bool active)
@@ -165,6 +169,15 @@ void TileCtrl::reset(bool active)
         if (this->cluster_entry_itf.is_bound())
         {
             this->cluster_entry_itf.sync(this->regs[CLUSTER_BINARY / 4]);
+        }
+        // The collective registers are register outputs too
+        if (this->coll_mask_itf.is_bound())
+        {
+            this->coll_mask_itf.sync(this->regs[COLL_MASK / 4]);
+        }
+        if (this->coll_op_itf.is_bound())
+        {
+            this->coll_op_itf.sync(this->regs[COLL_OP / 4]);
         }
     }
 }
@@ -282,10 +295,20 @@ void TileCtrl::write(uint64_t offset, uint32_t value)
             break;
         case COLL_OP:
             this->regs[offset / 4] = value & 0xF;
+            if (this->coll_op_itf.is_bound())
+            {
+                this->coll_op_itf.sync(this->regs[offset / 4]);
+            }
+            break;
+        case COLL_MASK:
+            this->regs[offset / 4] = value;
+            if (this->coll_mask_itf.is_bound())
+            {
+                this->coll_mask_itf.sync(value);
+            }
             break;
         case SPATZ_TASKBIN: case SPATZ_DATA: case SPATZ_RETURN:
         case CLUSTER_TASKBIN: case CLUSTER_DATA: case CLUSTER_RETURN:
-        case COLL_MASK:
             this->regs[offset / 4] = value;
             break;
         default:

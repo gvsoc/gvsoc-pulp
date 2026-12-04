@@ -84,6 +84,9 @@ bool iDMA_mm_ctrl::is_valid_offset(uint64_t offset)
     if (offset <= 0xC0) return true;
     switch (offset)
     {
+        // MULTICAST_MASK and COLLECTIVE_SEL: user_high and user_low of the
+        // iDMA fork, which a channel without them refuses
+        case 0xC4: case 0xC8:
         case 0xD0: case 0xD8: case 0xE0:
         case 0xE8: case 0xF0: case 0xF8:
         case 0x100: case 0x108: case 0x110:

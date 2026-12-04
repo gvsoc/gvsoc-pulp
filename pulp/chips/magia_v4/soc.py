@@ -25,7 +25,8 @@ from utils.loader.loader_v2 import ElfLoader
 from pulp.chips.magia_v4.tile import MagiaV4Tile
 from pulp.chips.magia_v4.arch import *
 
-from pulp.floonoc_v2.floonoc_v2 import FlooNocV22dMeshNarrowWide, FlooNocV2Direction
+from pulp.floonoc_v2.floonoc_v2 import (FlooNocV22dMeshNarrowWide, FlooNocV2Direction,
+    FlooNocV2Collective)
 from pulp.chips.magia_common.fractal_sync.fractal_sync import *
 from pulp.chips.magia_common.kill_module.kill_module import *
 from pulp.chips.magia_common.l2_port.l2_port import L2Port
@@ -180,6 +181,21 @@ class MagiaV4Soc(gvsoc.systree.Component):
         # window are whole pages, so a burst always has a single destination.
         # As in the RTL, the routers have input FIFOs of 2 entries (floo_nw_router
         # InFifoDepth).
+        #
+        # Collectives (magia_noc_pkg, the floogen CollectiveSam): multicast on
+        # both channels, the LsbAnd barrier and the integer reductions on the
+        # narrow one (a floo_reduction_alu per router), and the loopback
+        # (magia_tile NoLoopback = 0). The mask applies to the tile fields of
+        # the L1 addresses, X then Y from bit 20. The tiles are at x = 1 to
+        # n_tiles_x, after the L2 column: the base aligns them on the mask as
+        # the RTL base_id does with its IDs.
+        x_bits = int(math.log2(tree.n_tiles_x))
+        collective = FlooNocV2Collective(user_width=MagiaArch.COLLECTIVE_USER_WIDTH,
+            x_offset=MagiaArch.COLLECTIVE_MASK_OFFSET, x_len=x_bits,
+            y_offset=MagiaArch.COLLECTIVE_MASK_OFFSET + x_bits,
+            y_len=int(math.log2(tree.n_tiles_y)),
+            wide_multicast=True, narrow_multicast=True, narrow_reduction=True,
+            loopback=True, x_base=1, y_base=0)
         noc = FlooNocV22dMeshNarrowWide(self,
                                     name='magia-noc',
                                     narrow_width=MagiaArch.BYTES_PER_WORD,
@@ -188,7 +204,8 @@ class MagiaV4Soc(gvsoc.systree.Component):
                                     ni_outstanding_reqs=32,
                                     router_input_queue_size=2,
                                     dim_x=tree.n_tiles_x+1, dim_y=tree.n_tiles_y,
-                                    max_burst_size=4096)
+                                    max_burst_size=4096,
+                                    collective=collective)
 
 
         # Create noc routers

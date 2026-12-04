@@ -82,3 +82,11 @@ class TileCtrl(gvsoc.systree.Component):
     def o_CLUSTER_START(self, itf: gvsoc.systree.SlaveItf):
         """One-cycle pulse on a non-zero CLUSTER_START write."""
         self.itf_bind('cluster_start', itf, signature='wire<bool>')
+
+    def o_COLL_MASK(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the collective mask (COLL_MASK) to the collective generator."""
+        self.itf_bind('coll_mask', itf, signature='wire<uint32_t>')
+
+    def o_COLL_OP(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the collective op (COLL_OP) to the collective generator."""
+        self.itf_bind('coll_op', itf, signature='wire<uint32_t>')
