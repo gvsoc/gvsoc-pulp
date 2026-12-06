@@ -181,6 +181,7 @@ class EventSnitchV2(IssModule):
         iss.isa.add_include('<cpu/iss_v2/include/cores/snitchv2/events.hpp>')
         iss.add_sources(['cpu/iss_v2/src/event/event.cpp'])
         iss.isa.add_implem_include('<cpu/iss_v2/include/event/event_implem.hpp>')
+        iss.isa.add_implem_include('<cpu/iss_v2/include/cores/snitchv2/events_implem.hpp>')
 
 
 class RegfileSnitchV2(Regfile):

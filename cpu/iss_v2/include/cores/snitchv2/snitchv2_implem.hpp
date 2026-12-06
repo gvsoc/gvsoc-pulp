@@ -57,16 +57,6 @@ inline void SnitchV2Regfile::set_reg(int reg, uint64_t value)
     Regfile::set_reg(reg, value);
 }
 
-inline void SnitchV2Events::event_retire_account(iss_insn_t *insn)
-{
-    this->retired_instr++;
-    // The results of the offloaded instructions wait for a cycle without it
-    if (insn->resource_latency == SNITCH_WRITES_REGFILE && insn->sb_out_reg_mask != 0)
-    {
-        this->iss.arch.ipu.write_port_used(this->iss.clock.get_cycles());
-    }
-}
-
 inline void SnitchV2::copift_push(iss_reg_t value)
 {
     // Readable by the FP subsystem the next cycle (registered FIFO)
