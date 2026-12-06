@@ -703,7 +703,8 @@ private:
                 if (self.sequence_mode && ++self.submit_index < self.jobs.size()) {
                     self.register_index = 0;
                     self.phase = Phase::ACQUIRE;
-                    self.timer.enqueue(1);
+                    // The RTL TB waits 10 ns (5 cycles) before the next ACQUIRE.
+                    self.timer.enqueue(5);
                 } else {
                     self.phase = Phase::WAIT_COMPLETION;
                     if (self.completion_seen && !self.sequence_mode) self.begin_finish();
