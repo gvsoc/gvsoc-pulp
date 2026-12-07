@@ -20,17 +20,19 @@ import gvrun.runner
 class SpatzRtlRunner(gvrun.runner.Runner):
     """Runs the binary of the target (chip/soc/binary) on the RTL simulator.
     The testbench ends normally whatever the program returns, which it only
-    prints: the run fails unless it printed [SUCCESS]."""
+    prints: the run fails unless it printed [SUCCESS].
+    variant: the configuration of the cluster, the suffix of its simulator."""
 
-    def __init__(self, target):
+    def __init__(self, target, variant=''):
         self.target = target
+        self.variant = variant
 
     def run(self, args):
         home = os.environ.get('SPATZ_RTL_HOME')
         if not home:
             raise RuntimeError('spatz_v3 (rtl): $SPATZ_RTL_HOME must be set (source the sourceme.sh of the SDK)')
-        simulator = os.path.join(home, 'work', 'sim', 'spatz')
-        dpi = os.path.join(home, 'work', 'spatz_tb_dpi.so')
+        simulator = os.path.join(home, 'work', f'sim{self.variant}', 'spatz')
+        dpi = os.path.join(home, 'work', f'spatz_tb_dpi{self.variant}.so')
         for path in (simulator, dpi):
             if not os.path.exists(path):
                 raise RuntimeError(f'spatz_v3 (rtl): no {path}; build it with: make -C $SPATZ_RTL_HOME svsim')

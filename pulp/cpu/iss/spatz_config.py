@@ -61,6 +61,13 @@ class SpatzConfig(RiscvConfig):
         "(the voscap CU controller and IMC cores), whose timing is locked "
         "by their own calibration tests."
     ))
+    lsu_nb_outstanding_loads: int = cfg_field(default=0, dump=True, desc=(
+        "Outstanding loads to an integer register among them (RTL "
+        "num_int_outstanding_loads, 1 in the Spatz cluster): a further one "
+        "waits for the response of the previous one, a barrier load among "
+        "them. FP loads are not counted. 0: no limit but "
+        "lsu_nb_outstanding."
+    ))
     lsu_width: int = cfg_field(default=4, dump=True, desc=(
         "Width in bytes of the scalar data LSU port (vlsu_v2 "
         "configurations only): an access crossing a port-word boundary is "

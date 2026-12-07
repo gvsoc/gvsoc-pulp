@@ -126,6 +126,7 @@ class Spatz(RiscvCommon):
         # calibration locks were measured against. Hardcoding 5/8 here is
         # what silently shifted the voscap DMA benches.
         modules['lsu'] = (LsuV2(nb_outstanding=config.lsu_nb_outstanding,
+                                nb_outstanding_loads=config.lsu_nb_outstanding_loads or None,
                                 width=config.lsu_width)
                           if config.vlsu_v2 else Lsu())
 

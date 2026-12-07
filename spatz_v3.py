@@ -35,13 +35,17 @@ class Target(gvsoc.runner.Target):
     model = SpatzBoard
     name = "spatz"
 
+    # The configuration of the RTL (--platform rtl), in the name of its
+    # simulator
+    rtl_variant = ''
+
     def __init__(self, parser, options=None, name=None):
         super(Target, self).__init__(parser, options,
             model=SpatzBoard, name=name)
 
         if _is_rtl(self.args):
             from pulp.chips.snitch.spatz_v3_rtl import SpatzRtlRunner
-            self.register_runner('rtl', SpatzRtlRunner(self))
+            self.register_runner('rtl', SpatzRtlRunner(self, self.rtl_variant))
 
     # With --platform rtl, the simulation is an external process (see
     # pulp/chips/snitch/spatz_v3_rtl.py): commands go to the registered
