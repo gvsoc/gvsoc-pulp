@@ -2,206 +2,159 @@
 // MXCore HWPE. Register input, clocked FSM and completion follow LightRedmule's
 // component structure; register semantics and the data path follow MXCore RTL.
 #include "mxcore.hpp"
-#include "mxdotp.hpp"
-#include "quantizer.hpp"
 #include <algorithm>
-#include <array>
 #include <climits>
 #include <cstring>
-#include <deque>
 #include <stdexcept>
 #include <string>
-#include <utility>
-#include <vector>
-#include <vp/itf/io.hpp>
-#include <vp/itf/wire.hpp>
-#include <vp/register.hpp>
-#include <vp/vp.hpp>
 
 #include <boost/multiprecision/cpp_int.hpp>
 
 namespace mxcore {
 
-// Two logical rows, following mxcore_b_buffer_ctrl for vectors B and ScaleB.
-// A narrow row is loaded from a slice of the current HCI response without
-// consuming that response until its last slice has been loaded.
-class BBuffer {
-  public:
-    using Row = std::vector<uint8_t>;
+void BBuffer::configure(unsigned beat_bytes, unsigned row_bytes, unsigned reuse,
+                        unsigned scale_factor, bool short_matrix) {
+    if (!beat_bytes || !row_bytes || !reuse || !scale_factor ||
+        (beat_bytes >= row_bytes ? beat_bytes % row_bytes : row_bytes % beat_bytes)) {
+        throw std::invalid_argument("MXCore B buffer requires integral row/beat widths");
+    }
+    this->beat_bytes = beat_bytes;
+    this->row_bytes = row_bytes;
+    this->reuse = reuse;
+    this->scale_factor = scale_factor;
+    this->short_matrix = short_matrix;
+    for (auto &row : this->rows) {
+        row.assign(row_bytes, 0);
+    }
+    this->clear();
+}
 
-    void configure(unsigned beat_bytes, unsigned row_bytes, unsigned reuse,
-                   unsigned scale_factor, bool short_matrix = false) {
-        if (!beat_bytes || !row_bytes || !reuse || !scale_factor ||
-            (beat_bytes >= row_bytes ? beat_bytes % row_bytes : row_bytes % beat_bytes)) {
-            throw std::invalid_argument("MXCore B buffer requires integral row/beat widths");
-        }
-        this->beat_bytes = beat_bytes;
-        this->row_bytes = row_bytes;
-        this->reuse = reuse;
-        this->scale_factor = scale_factor;
-        this->short_matrix = short_matrix;
-        for (auto &row : this->rows) {
-            row.assign(row_bytes, 0);
-        }
-        this->clear();
+void BBuffer::clear() {
+    this->full.fill(false);
+    this->write_row = this->read_row = 0;
+    this->write_word = this->write_slice = 0;
+    this->reuse_count = this->scale_count = 0;
+}
+
+bool BBuffer::input_ready(bool input_valid) const {
+    if (this->full[this->write_row]) {
+        return false;
+    }
+    if (this->row_bytes < this->beat_bytes) {
+        // RTL SLICE mode asserts ready only when the whole beat is used.
+        return input_valid && (this->short_matrix ||
+                              this->write_slice + 1 == this->beat_bytes / this->row_bytes);
+    }
+    return true;
+}
+
+bool BBuffer::valid() const { return this->full[this->read_row]; }
+
+const BBuffer::Row &BBuffer::peek() const {
+    if (!this->valid()) {
+        throw std::logic_error("MXCore B buffer read before a complete row");
+    }
+    return this->rows[this->read_row];
+}
+
+bool BBuffer::empty() const {
+    return !this->full[0] && !this->full[1] && !this->write_word && !this->write_slice;
+}
+
+bool BBuffer::clock(const uint8_t *beat, bool consume_row) {
+    const bool valid_before = this->valid();
+    const bool load = beat && !this->full[this->write_row];
+    const bool consume_beat = beat && this->input_ready(true);
+    if (consume_row && !valid_before) {
+        throw std::logic_error("MXCore B buffer consumption without valid");
     }
 
-    void clear() {
-        this->full.fill(false);
-        this->write_row = this->read_row = 0;
-        this->write_word = this->write_slice = 0;
-        this->reuse_count = this->scale_count = 0;
-    }
-
-    bool input_ready(bool input_valid) const {
-        if (this->full[this->write_row]) {
-            return false;
-        }
+    if (load) {
+        Row &row = this->rows[this->write_row];
         if (this->row_bytes < this->beat_bytes) {
-            // RTL SLICE mode asserts ready only when the whole beat is used.
-            return input_valid && (this->short_matrix ||
-                                  this->write_slice + 1 == this->beat_bytes / this->row_bytes);
-        }
-        return true;
-    }
-
-    bool valid() const { return this->full[this->read_row]; }
-
-    const Row &peek() const {
-        if (!this->valid()) {
-            throw std::logic_error("MXCore B buffer read before a complete row");
-        }
-        return this->rows[this->read_row];
-    }
-
-    bool empty() const {
-        return !this->full[0] && !this->full[1] && !this->write_word && !this->write_slice;
-    }
-
-    // Clock both sides using old row_full, as in the RTL always_comb block.
-    // Returns whether the upstream response was consumed at this edge.
-    bool clock(const uint8_t *beat, bool consume_row) {
-        const bool valid_before = this->valid();
-        const bool load = beat && !this->full[this->write_row];
-        const bool consume_beat = beat && this->input_ready(true);
-        if (consume_row && !valid_before) {
-            throw std::logic_error("MXCore B buffer consumption without valid");
-        }
-
-        if (load) {
-            Row &row = this->rows[this->write_row];
-            if (this->row_bytes < this->beat_bytes) {
-                std::copy_n(beat + this->write_slice * this->row_bytes, this->row_bytes, row.begin());
+            std::copy_n(beat + this->write_slice * this->row_bytes, this->row_bytes, row.begin());
+            this->full[this->write_row] = true;
+            this->write_row ^= 1;
+            this->write_slice = consume_beat ? 0 : this->write_slice + 1;
+        } else {
+            std::copy_n(beat, this->beat_bytes, row.begin() + this->write_word * this->beat_bytes);
+            if (++this->write_word == this->row_bytes / this->beat_bytes) {
+                this->write_word = 0;
                 this->full[this->write_row] = true;
                 this->write_row ^= 1;
-                this->write_slice = consume_beat ? 0 : this->write_slice + 1;
-            } else {
-                std::copy_n(beat, this->beat_bytes, row.begin() + this->write_word * this->beat_bytes);
-                if (++this->write_word == this->row_bytes / this->beat_bytes) {
-                    this->write_word = 0;
-                    this->full[this->write_row] = true;
-                    this->write_row ^= 1;
-                }
             }
         }
-
-        if (consume_row && ++this->reuse_count == this->reuse) {
-            this->reuse_count = 0;
-            if (++this->scale_count == this->scale_factor) {
-                this->scale_count = 0;
-                this->full[this->read_row] = false;
-                this->read_row ^= 1;
-            }
-        }
-        return consume_beat;
     }
 
-  private:
-    unsigned beat_bytes = 0;
-    unsigned row_bytes = 0;
-    unsigned reuse = 1;
-    unsigned scale_factor = 1;
-    bool short_matrix = false;
-    std::array<Row, 2> rows;
-    std::array<bool, 2> full{};
-    unsigned write_row = 0, read_row = 0;
-    unsigned write_word = 0, write_slice = 0;
-    unsigned reuse_count = 0, scale_count = 0;
-};
+    if (consume_row && ++this->reuse_count == this->reuse) {
+        this->reuse_count = 0;
+        if (++this->scale_count == this->scale_factor) {
+            this->scale_count = 0;
+            this->full[this->read_row] = false;
+            this->read_row ^= 1;
+        }
+    }
+    return consume_beat;
+}
 
-// Clocked control of one RTL hci_core_fifo channel. Queue entries identify
-// requests owned by MXCore; the payload and memory callbacks stay in MXCore.
-struct HciFifo {
-    static constexpr unsigned Depth = 2;
+void HciFifo::clear() {
+    requests.clear();
+    responses.clear();
+    held_response = -1;
+    request_popped_at = -1;
+}
 
-    std::deque<unsigned> requests;
-    std::deque<unsigned> responses;
-    int held_response = -1; // hci_core_fifo's tcdm_initiator_r_valid_q register.
-    int64_t request_popped_at = -1;
+bool HciFifo::empty() const {
+    return requests.empty() && responses.empty() && held_response < 0;
+}
 
-    void clear() {
-        requests.clear();
-        responses.clear();
+bool HciFifo::request_push_ready(int64_t cycle) const {
+    // A callback can deliver grant before the FSM runs at the same edge.
+    // Reconstruct the old occupancy instead of allowing full/pop bypass.
+    return requests.size() + unsigned(request_popped_at == cycle) < Depth;
+}
+
+void HciFifo::push_request(unsigned slot, int64_t cycle) {
+    if (!request_push_ready(cycle)) {
+        throw std::logic_error("MXCore HCI request FIFO overflow");
+    }
+    requests.push_back(slot);
+}
+
+void HciFifo::pop_request(unsigned slot, int64_t cycle) {
+    if (requests.empty() || requests.front() != slot) {
+        throw std::logic_error("MXCore HCI request FIFO order mismatch");
+    }
+    requests.pop_front();
+    request_popped_at = cycle;
+}
+
+bool HciFifo::can_issue(bool response_valid, bool consumer_ready) const {
+    // hci_core_fifo.sv: req = outgoing.valid & incoming.not_full &
+    // ~(incoming.almost_full & r_valid & ~target.r_ready).
+    return !requests.empty() && responses.size() < Depth &&
+           !(responses.size() == Depth - 1 && response_valid && !consumer_ready);
+}
+
+int HciFifo::clock_response(int arrival, bool consumer_ready) {
+    if (arrival >= 0 && held_response >= 0) {
+        throw std::logic_error("MXCore HCI response holding register overflow");
+    }
+    const bool push_ready = responses.size() < Depth;
+    const int source = arrival >= 0 ? arrival : held_response;
+    int popped = -1;
+    if (consumer_ready && !responses.empty()) {
+        popped = int(responses.front());
+        responses.pop_front();
+    }
+    if (source >= 0 && push_ready) {
+        responses.push_back(unsigned(source));
         held_response = -1;
-        request_popped_at = -1;
+    } else if (arrival >= 0) {
+        held_response = arrival;
     }
-
-    bool empty() const {
-        return requests.empty() && responses.empty() && held_response < 0;
-    }
-
-    bool request_push_ready(int64_t cycle) const {
-        // A callback can deliver grant before the FSM runs at the same edge.
-        // Reconstruct the old occupancy instead of allowing full/pop bypass.
-        return requests.size() + unsigned(request_popped_at == cycle) < Depth;
-    }
-
-    void push_request(unsigned slot, int64_t cycle) {
-        if (!request_push_ready(cycle)) {
-            throw std::logic_error("MXCore HCI request FIFO overflow");
-        }
-        requests.push_back(slot);
-    }
-
-    void pop_request(unsigned slot, int64_t cycle) {
-        if (requests.empty() || requests.front() != slot) {
-            throw std::logic_error("MXCore HCI request FIFO order mismatch");
-        }
-        requests.pop_front();
-        request_popped_at = cycle;
-    }
-
-    bool can_issue(bool response_valid, bool consumer_ready) const {
-        // hci_core_fifo.sv: req = outgoing.valid & incoming.not_full &
-        // ~(incoming.almost_full & r_valid & ~target.r_ready).
-        return !requests.empty() && responses.size() < Depth &&
-               !(responses.size() == Depth - 1 && response_valid && !consumer_ready);
-    }
-
-    // Advance the incoming FIFO and its response holding register at one edge.
-    // All ready/valid decisions use the old occupancy: a full FIFO cannot push
-    // on the edge that pops it, and a new response cannot bypass an empty FIFO.
-    // Returns the old head accepted by the downstream consumer, or -1.
-    int clock_response(int arrival, bool consumer_ready) {
-        if (arrival >= 0 && held_response >= 0) {
-            throw std::logic_error("MXCore HCI response holding register overflow");
-        }
-        const bool push_ready = responses.size() < Depth;
-        const int source = arrival >= 0 ? arrival : held_response;
-        int popped = -1;
-        if (consumer_ready && !responses.empty()) {
-            popped = int(responses.front());
-            responses.pop_front();
-        }
-        if (source >= 0 && push_ready) {
-            responses.push_back(unsigned(source));
-            held_response = -1;
-        } else if (arrival >= 0) {
-            held_response = arrival;
-        }
-        return popped;
-    }
-};
+    return popped;
+}
 
 // The IO interface transfers ownership even on DENIED. A target can opt in
 // to HCI req withdrawal by installing this callback while awaiting grant.
@@ -255,62 +208,54 @@ static bool needs_repacking(unsigned vs, unsigned npe, unsigned reuse, unsigned 
         uint64_t(k / elements) * reuse > 65535;
 }
 
-// Byte streams for geometries that are not constrained by the RTL lane arrays.
-// Each segment is a logical tile replay; its final transfer must not pull bytes
-// from the following region/replay into the consumer's queue.
-struct FlexibleStream {
-    std::vector<std::pair<uint32_t, uint32_t>> segments;
-    std::deque<uint8_t> bytes;
-    unsigned segment = 0, offset = 0, last_bytes = 0, capacity = 0;
+void FlexibleStream::configure(unsigned window, unsigned bandwidth) {
+    segments.clear();
+    bytes.clear();
+    segment = offset = last_bytes = 0;
+    capacity = 2 * std::max(window, bandwidth);
+}
 
-    void configure(unsigned window, unsigned bandwidth) {
-        segments.clear();
-        bytes.clear();
-        segment = offset = last_bytes = 0;
-        capacity = 2 * std::max(window, bandwidth);
-    }
+void FlexibleStream::add(uint32_t address, uint32_t length) {
+    if (length) segments.emplace_back(address, length);
+}
 
-    void add(uint32_t address, uint32_t length) {
-        if (length) segments.emplace_back(address, length);
-    }
+uint32_t FlexibleStream::beats(unsigned bandwidth) const {
+    uint64_t total = 0;
+    for (const auto &part : segments) total += (uint64_t(part.second) + bandwidth - 1) / bandwidth;
+    if (total > UINT32_MAX) throw std::invalid_argument("flexible stream count overflow");
+    return uint32_t(total);
+}
 
-    uint32_t beats(unsigned bandwidth) const {
-        uint64_t total = 0;
-        for (const auto &part : segments) total += (uint64_t(part.second) + bandwidth - 1) / bandwidth;
-        if (total > UINT32_MAX) throw std::invalid_argument("flexible stream count overflow");
-        return uint32_t(total);
-    }
+uint32_t FlexibleStream::next(unsigned bandwidth) {
+    if (segment >= segments.size()) throw std::logic_error("flexible stream exhausted");
+    const auto part = segments[segment];
+    const uint64_t address = uint64_t(part.first) + offset;
+    last_bytes = std::min(bandwidth, part.second - offset);
+    if (address + last_bytes > uint64_t(UINT32_MAX) + 1)
+        throw std::invalid_argument("flexible stream address overflow");
+    offset += last_bytes;
+    if (offset == part.second) { ++segment; offset = 0; }
+    return uint32_t(address);
+}
 
-    uint32_t next(unsigned bandwidth) {
-        if (segment >= segments.size()) throw std::logic_error("flexible stream exhausted");
-        const auto part = segments[segment];
-        const uint64_t address = uint64_t(part.first) + offset;
-        last_bytes = std::min(bandwidth, part.second - offset);
-        if (address + last_bytes > uint64_t(UINT32_MAX) + 1)
-            throw std::invalid_argument("flexible stream address overflow");
-        offset += last_bytes;
-        if (offset == part.second) { ++segment; offset = 0; }
-        return uint32_t(address);
-    }
+bool FlexibleStream::ready(unsigned bandwidth) const { return bytes.size() + bandwidth <= capacity; }
 
-    bool ready(unsigned bandwidth) const { return bytes.size() + bandwidth <= capacity; }
-    bool valid(unsigned length) const { return bytes.size() >= length; }
+bool FlexibleStream::valid(unsigned length) const { return bytes.size() >= length; }
 
-    std::vector<uint8_t> peek(unsigned length) const {
-        if (!valid(length)) throw std::logic_error("flexible input underflow");
-        return {bytes.begin(), bytes.begin() + length};
-    }
+std::vector<uint8_t> FlexibleStream::peek(unsigned length) const {
+    if (!valid(length)) throw std::logic_error("flexible input underflow");
+    return {bytes.begin(), bytes.begin() + length};
+}
 
-    void push(const uint8_t *data, unsigned length) {
-        if (bytes.size() + length > capacity) throw std::logic_error("flexible input overflow");
-        bytes.insert(bytes.end(), data, data + length);
-    }
+void FlexibleStream::push(const uint8_t *data, unsigned length) {
+    if (bytes.size() + length > capacity) throw std::logic_error("flexible input overflow");
+    bytes.insert(bytes.end(), data, data + length);
+}
 
-    void pop(unsigned length) {
-        if (!valid(length)) throw std::logic_error("flexible input underflow");
-        bytes.erase(bytes.begin(), bytes.begin() + length);
-    }
-};
+void FlexibleStream::pop(unsigned length) {
+    if (!valid(length)) throw std::logic_error("flexible input underflow");
+    bytes.erase(bytes.begin(), bytes.begin() + length);
+}
 
 struct FlexibleResult { uint32_t bits; uint8_t status; };
 
@@ -377,54 +322,6 @@ inline FlexibleResult flexible_dotp(const uint8_t *a, const uint8_t *b, unsigned
 } // namespace mxcore
 
 /************************************************************
- *                      Type Definition                       *
- ************************************************************/
-
-typedef uint8_t fp8e4m3;
-typedef uint8_t fp8e5m2;
-using Bytes = std::vector<uint8_t>;
-using FifoLanes = std::vector<std::deque<Bytes>>;
-using mxcore::FpStatus;
-using mxcore::InputFormat;
-using mxcore::OutputFormat;
-using mxcore::MXDotp;
-
-enum mxcore_state : uint8_t {
-    IDLE,
-    PRELOAD,
-    ROUTINE,
-    STORING
-};
-
-enum mxcore_stream : unsigned {
-    STREAM_A,
-    STREAM_B,
-    STREAM_SA,
-    STREAM_SB,
-    STREAM_Z,
-    STREAM_SZ,
-    STREAM_C,
-    NB_STREAMS
-};
-
-enum mxcore_req_state {
-    REQ_FREE,
-    REQ_QUEUED,
-    REQ_PENDING,
-    REQ_RETURNED,
-    REQ_BUFFERED
-};
-
-static constexpr unsigned NB_INPUT_STREAMS = 4;
-static constexpr unsigned NB_OUTPUT_STREAMS = 2;
-static constexpr unsigned NB_TCDM_CHANNELS = 6;
-static constexpr unsigned STREAM_FIFO_DEPTH = 2;
-static_assert(STREAM_FIFO_DEPTH == mxcore::HciFifo::Depth, "RTL HCI FIFO depth");
-static constexpr unsigned NB_IO_REGS = 16;
-static constexpr unsigned MAX_CORES = 16;
-static constexpr unsigned NB_EVENTS = 2;
-
-/************************************************************
  *                    Function Declaration                    *
  ************************************************************/
 
@@ -439,338 +336,6 @@ uint8_t matmul_fp8e5m2(uint32_t *z, const uint32_t *d, const fp8e5m2 *a, const f
 uint8_t matmul_fp4(uint32_t *z, const uint32_t *d, const uint8_t *a, const uint8_t *b,
                    const uint8_t *scale_a, const uint8_t *scale_b,
                    unsigned vs, unsigned npe, const MXDotp &dotp);
-
-/************************************************************
- *                      Class Definition                      *
- ************************************************************/
-
-class MXCore : public vp::Component {
-  public:
-    MXCore(vp::ComponentConf &config);
-    ~MXCore() override;
-    void reset(bool active) override;
-
-  private:
-    // Peripheral input, clocked state machine and memory callbacks.
-    static vp::IoReqStatus req(vp::Block *__this, vp::IoReq *req);
-    static void            fsm_handler(vp::Block *__this, vp::ClockEvent *event);
-    static void            fsm_update(vp::Block *__this, vp::ClockEvent *event);
-    static void            tcdm_response(vp::Block *__this, vp::IoReq *req);
-    static void            tcdm_grant(vp::Block *__this, vp::IoReq *req);
-
-    int32_t acquire();
-    void    commit(bool start, unsigned core);
-    void    start_next_job(bool overlap = false);
-    void    launch_job();
-    void    try_start_job();
-    bool    output_compatible() const;
-    void    discard_input_padding();
-    void    soft_clear(uint32_t value);
-    bool    clock_soft_clear();
-    void    clear_register_file();
-    static bool clear_at(const std::deque<int64_t> &windows, int64_t cycle);
-    void    clear_engine(bool reset_controller = true);
-    void    clear_events();
-    void    complete_compute(bool notify = true);
-    void    note_compute_done(bool clearing = false);
-    void    clock_job_registers();
-    void    finish_job();
-    void    check_completion();
-    void    init_mxcore_meta_data();
-    void    init_flexible_meta_data();
-    void    check_state();
-    void    process_compute(bool clearing = false);
-    bool    preload_can_push() const;
-    void    process_preload(const uint8_t *beat);
-    bool    standalone_can_push() const;
-    void    process_standalone(bool clearing = false);
-    void    push_result_row(const std::vector<uint32_t> &row, uint64_t owner = 0);
-    void    retire_result(std::vector<uint32_t> result, uint8_t flags);
-    bool    finished();
-
-    uint32_t next_addr(unsigned stream);
-    uint32_t calculate_tile_base_address(uint32_t base, uint32_t tile_bytes, unsigned tiles_per_row,
-                                         unsigned i, unsigned j) const;
-    uint32_t inc_addr(uint32_t addr, uint32_t stride) const;
-    bool     next_iteration(bool count_in, bool count_out);
-    uint32_t get_routine_access_block_number();
-    uint32_t get_storing_access_block_number();
-    unsigned process_iter_instruction(uint8_t *buf, unsigned instr);
-    bool     stream_done(unsigned stream) const;
-
-    void             init_input_buffers();
-    FifoLanes       &get_input_buffer(unsigned stream);
-    const FifoLanes &get_input_buffer(unsigned stream) const;
-    bool             input_can_push(unsigned stream) const;
-    bool             input_valid(unsigned stream) const;
-    Bytes            input_peek(unsigned stream) const;
-    void             input_pop(unsigned stream);
-    unsigned         scale_groups_per_vector() const { return std::max(1u, vs / input_block_bytes); }
-
-    void                     init_output_buffers();
-    std::deque<Bytes>       &get_output_buffer(unsigned output);
-    const std::deque<Bytes> &get_output_buffer(unsigned output) const;
-    bool                     output_can_push(unsigned output) const;
-    bool                     result_ready() const;
-    void                     output_push(unsigned output, Bytes row);
-    bool                     output_valid(unsigned output, bool final) const;
-    unsigned                 output_peek(unsigned output, uint8_t *data) const;
-    void                     output_pop(unsigned output);
-
-    bool     issue_slot_gate_ok(unsigned stream);
-    static unsigned hci_channel(unsigned stream);
-    int      response_arrival(unsigned channel);
-    bool     response_consumer_ready(unsigned channel) const;
-    void     init_req_slot(unsigned slot_id);
-    unsigned alloc_req_slot(unsigned stream);
-    void     free_req_slot(unsigned slot_id);
-    void     check_response_deadlines();
-    void     enqueue_read_requests();
-    void     enqueue_preload_request();
-    void     enqueue_write_request(bool result_valid, bool scale_valid);
-    int      arbitrate_request();
-    void     issue_request(unsigned slot_id);
-    void     accept_request(unsigned slot_id);
-    void     handle_response(unsigned slot_id, int64_t response_cycle);
-    void     process_responses();
-    void     trace_compute_state();
-    void     trace_responses();
-    static void trace_pulse(vp::Event &event, uint32_t value = 1);
-
-    static bool                      power_of_two(unsigned value);
-    static void                      append32(Bytes &bytes, uint32_t value);
-
-    // MXCore interfaces
-    vp::Trace            trace;
-    vp::IoSlave          input_itf;
-    vp::WireMaster<bool> done;
-    vp::WireMaster<bool> events[MAX_CORES][NB_EVENTS];
-    vp::IoMaster         tcdm_itf;
-
-    // MXCore FSM
-    vp::ClockEvent        *fsm_event;
-    vp::ClockEvent        *fsm_update_event;
-    vp::Register<uint32_t> reg_fsm_state;
-    vp::Register<uint32_t> reg_busy;
-    // State snapshots use registers; handshake/completion pulses use events.
-    vp::Event wave_req, wave_gnt, wave_rsp;
-    vp::Register<uint32_t> wave_addr, wave_stream;
-    vp::Event wave_dotp_fire;
-    vp::Register<uint32_t> wave_pipe_valid;
-    vp::Event wave_result_fire;
-    vp::Register<uint32_t> wave_preload_wait, wave_preload_count;
-    vp::Event wave_events;
-    uint32_t wave_event_bits = 0;
-    uint32_t               tcdm_block_total = 0; // Planned memory transfers for this job.
-    uint32_t               fsm_counter = 0;      // Transfers submitted to the TCDM port.
-    int64_t                next_bus_cycle = 0;
-    int64_t                fsm_updated_at = -1; // Last edge whose FIFO/state updates have settled.
-    uint64_t               num_matmul = 0;
-
-    // HWPE job control
-    enum class StartupPhase { NONE, COMMITTED, ADDRESS_FIFO };
-    StartupPhase startup_phase = StartupPhase::NONE;
-    int64_t startup_edge = 0;
-    bool startup_overlap = false;
-    unsigned pending_contexts = 0, pending_contexts_before_edge = 0;
-    std::array<unsigned, 2> context_cores{};
-    bool compute_acknowledged = false;
-    int64_t deferred_ack_at = -1, next_dispatch_at = 0;
-    uint64_t next_output_id = 1, compute_output_id = 0;
-    struct OutputJob {
-        uint64_t id, rows, generated = 0;
-        unsigned core;
-        OutputFormat format;
-        bool quantized, poison, standalone, bf16, repacked;
-        uint32_t z_addr, sz_addr;
-        std::array<uint32_t, 2> total{}, issued{};
-        bool done = false, notify = false;
-        int64_t notify_at = -1, start_cycle = 0;
-    };
-    std::deque<OutputJob> output_jobs;
-    struct StandaloneFrame { uint64_t id, rows, converted = 0; };
-    std::deque<StandaloneFrame> standalone_frames;
-    OutputJob &compute_output() {
-        for (auto &job : output_jobs) if (job.id == compute_output_id) return job;
-        throw std::logic_error("MXCore compute context has no output owner");
-    }
-    bool finish_pending = false; // Output event precedes the registered idle state.
-    bool compute_done_seen = false;
-    bool data_drained = false, scale_drained = false;
-    // Streamer clear stops its sources/sinks without resetting HWPE state_q.
-    bool streamers_cleared = true;
-    uint32_t compute_tile = 0; // HWPE tile_count_q survives a streamer clear.
-    std::array<uint32_t, 3> compute_config_before_edge{}; // CTRL, tile counts, ITER_COUNT.
-    uint8_t  job_id_counter = 0;
-    int      job_state = 0;      // 0: free to acquire; -2: acquired, not committed.
-    uint8_t  running_job_id = 0; // Readable RTL RUNNING word, modulo 256.
-    uint8_t  finished_count = 0;
-    uint32_t context_status = 0; // STATUS storage; survives nonzero SOFT_CLEAR.
-    int64_t  running_job_update_at = -1;
-    int64_t  finished_access_at = -1;
-    int64_t  job_registers_clocked_at = -1;
-    // Registered MMIO reads sample pre-edge FINISHED, STATUS and RUNNING.
-    std::array<uint32_t, 3> job_registers_before_edge{};
-    // hwpe_ctrl_slave has independent data-path and zero-write regfile clear
-    // sequencers. A write at T clears consumers at T+2, T+3 and T+4.
-    std::deque<int64_t> engine_clear_windows, regfile_clear_windows;
-    int64_t engine_clear_requested_at = -1, regfile_clear_requested_at = -1;
-    unsigned offloading_core = 0;
-    bool     event_pending = false;
-    uint8_t  sw_evt = 0;
-
-    // MXCore configuration
-    unsigned tcdm_bank_width;
-    unsigned tcdm_bank_number;
-    unsigned vs;
-    unsigned npe;
-    unsigned reuse;
-    unsigned input_block_bytes = mxcore::DefaultInputBlockBytes;
-    unsigned pipe_regs;
-    unsigned preload_threshold;
-    unsigned num_cores; // CPU cores with completion-event outputs.
-    unsigned bandwidth;
-    bool repack_streams = false;
-    std::array<mxcore::FlexibleStream, NB_STREAMS> repack_streams_inputs;
-    MXDotp   dotp;
-
-    // MXCore registers
-    // Software configures pointer_context; the engine sees running_context.
-    std::array<std::array<uint32_t, NB_IO_REGS>, 2> config_banks{};
-    unsigned pointer_context = 0, running_context = 0;
-    bool slave_triggered = false, slave_working = false;
-    int64_t source_enqueue_at = 0, sink_enqueue_at = 0;
-    int64_t running_context_update_at = -1;
-    std::array<uint32_t, NB_IO_REGS> &reg_file() { return this->config_banks[this->running_context]; }
-    unsigned                         m_size = 0;
-    unsigned                         n_size = 0;
-    unsigned                         k_size = 0;
-    uint32_t                         a_addr = 0;
-    uint32_t                         b_addr = 0;
-    uint32_t                         scale_a_addr = 0;
-    uint32_t                         scale_b_addr = 0;
-    uint32_t                         preload_addr = 0;
-    uint32_t                         z_addr = 0;
-    uint32_t                         scale_z_addr = 0;
-    InputFormat                      src_fmt = InputFormat::E5M2;
-    unsigned                         elements_per_dotp = 0;
-    unsigned                         input_block_elements = mxcore::DefaultInputBlockBytes;
-    OutputFormat                     output_format = OutputFormat::FP32;
-    unsigned                         result_bits = 32;
-    bool                             quantize_mx = false;
-    bool                             block_poison = false;
-    bool                             preload = false;
-    bool                             standalone = false;
-    bool                             standalone_input_bf16 = false;
-
-    // MXCore meta data
-    // Programmed tile counts and tile sizes in bits; checked against M/N/K, VS, NPE and Reuse.
-    unsigned a_row_tiles = 0;
-    unsigned b_col_tiles = 0;
-    unsigned inner_tiles = 0; // Programmed K/VS, distinct from FP4 compute chunks K/(2*VS).
-    unsigned inner_blocks = 0;
-    unsigned sa_vec_per_block = 0;
-    uint32_t a_tile_size = 0;
-    uint32_t b_tile_size = 0;
-    uint32_t result_tile_size = 0;
-    unsigned iter_count = 0;
-    unsigned in_count = 0;
-    unsigned out_count = 0;
-
-    // Next byte address of each stream; advanced when a request is enqueued.
-    uint32_t                         iter_a_addr = 0;
-    uint32_t                         iter_b_addr = 0;
-    uint32_t                         iter_scale_a_addr = 0;
-    uint32_t                         iter_scale_b_addr = 0;
-    uint32_t                         iter_z_addr = 0;
-    uint32_t                         iter_scale_z_addr = 0;
-    uint32_t                         iter_preload_addr = 0;
-    std::array<uint32_t, NB_STREAMS> stream_total{};
-    std::array<uint32_t, NB_STREAMS> stream_issued{}; // Beats enqueued; drives address progression.
-    uint32_t                         a_row_tile_bytes = 0;
-    uint32_t                         b_matrix_bytes = 0;
-    uint32_t                         scale_a_row_tile_bytes = 0;
-    uint32_t                         scale_b_matrix_bytes = 0;
-
-    uint64_t expected_bundles = 0;
-    uint64_t compute_count = 0;
-    uint64_t retired_count = 0;
-    uint64_t expected_rows = 0;
-    uint8_t  status = 0;
-    unsigned partial_read_row = 0;
-    unsigned partial_write_row = 0;
-    unsigned result_read_row = 0;
-
-    // Input stream metadata; array order is A, B, Scale A, Scale B.
-    std::array<unsigned, NB_INPUT_STREAMS>              input_width{};
-    std::array<unsigned, NB_INPUT_STREAMS>              input_push_lane{};
-    std::array<unsigned, NB_INPUT_STREAMS>              input_slice{};
-    std::array<unsigned, NB_INPUT_STREAMS>              input_row{};
-    std::array<unsigned, NB_INPUT_STREAMS>              input_scale_repeat{};
-    std::array<unsigned, NB_INPUT_STREAMS>              input_block{};
-    std::array<bool, NB_INPUT_STREAMS> input_push_ready{}; // FIFO readiness sampled before the edge.
-    std::array<bool, NB_INPUT_STREAMS> input_pop_pending{}; // B/SB read and write clock together.
-    bool                               scale_b_short = false;
-
-    // Output stream metadata; array order is result data, result scales.
-    std::array<unsigned, NB_OUTPUT_STREAMS> output_row_bytes{};
-    std::array<unsigned, NB_OUTPUT_STREAMS> output_lanes{};
-    std::array<unsigned, NB_OUTPUT_STREAMS> output_slice{};
-    bool                                    result_rr_counter = false;
-
-    // MXCore buffers
-    FifoLanes                           a_buffer;
-    mxcore::BBuffer                     b_buffer;
-    FifoLanes                           scale_a_buffer;
-    mxcore::BBuffer                     scale_b_buffer;
-    
-    // one NPE-wide result, exception status and valid bit per stage.
-    std::vector<std::vector<uint32_t>> dotp_result_buffer;
-    std::vector<uint8_t>               dotp_result_status;
-    std::vector<bool>                  dotp_result_valid;
-    
-    //Reuse x NPE FP32 bits, row validity and final-row flags.
-    std::vector<std::vector<uint32_t>> partial_sum_buffer;
-    std::vector<bool>                  partial_sum_valid;
-    std::vector<bool>                  partial_sum_final;
-    std::vector<uint64_t>              partial_sum_owner;
-    std::deque<Bytes>                  result_buffer;
-    std::deque<Bytes>                  result_scale_buffer;
-    unsigned                           preload_row = 0;
-    unsigned                           preload_word = 0;
-    unsigned                           preload_count = 0;
-    unsigned                           preload_final_count = 0;
-    bool                               preload_wait = false;
-    bool                               preload_push_ready = false;
-
-    // Standalone input repacking bypasses the accumulation buffer and MXDOTP.
-    FifoLanes                          standalone_buffer;
-    unsigned                           standalone_push_lane = 0;
-    unsigned                           standalone_slice = 0;
-    uint32_t                           standalone_input_count = 0;
-    bool                               standalone_input_done = false;
-
-    struct ReqSlot {
-        mxcore::TcdmRequest *req;
-        uint8_t         *buf;
-        unsigned         stream;
-        mxcore_req_state state;
-        uint64_t epoch;
-        uint64_t owner = 0;
-        int64_t  issued_at;
-        int64_t  granted_at;
-        int64_t available_at;
-        bool response_traced = false;
-    };
-
-    std::vector<ReqSlot> req_slots;
-    std::array<mxcore::HciFifo, NB_TCDM_CHANNELS> hci_fifos;
-    int      denied_req_slot = -1; // Denied request awaiting grant; -1 means none.
-    bool     withdrawal_warning_reported = false;
-    uint64_t epoch = 0;
-    int64_t last_granted_at = -1, last_response_at = -1;
-    int64_t response_edge_waiting_at = -1;
-};
 
 /************************************************************
  *              Component Construction and Reset              *
@@ -810,22 +375,6 @@ MXCore::MXCore(vp::ComponentConf &config)
     this->preload_threshold = get_js_config()->get("preload_threshold")->get_int();
     this->num_cores = get_js_config()->get("num_cores")->get_int();
     this->bandwidth = this->tcdm_bank_width * this->tcdm_bank_number;
-
-    if (this->pipe_regs != 4) {
-        throw std::invalid_argument("MXCore requires four pipeline stages to match fpnew_mxdotp_multi_opt");
-    }
-    if (!mxcore::valid_input_block_bytes(this->input_block_bytes)) {
-        throw std::invalid_argument("MXCore input_block_bytes must be a power of two in [2,1024]");
-    }
-
-    if (!power_of_two(this->vs) || this->vs < 2 || this->vs > 1024u || !power_of_two(this->npe) ||
-        this->npe < 2u || this->npe > 1024u || !power_of_two(this->reuse) || this->reuse < 2 ||
-        this->reuse > 1024u || !power_of_two(this->bandwidth) ||
-        this->bandwidth < 4u ||
-        this->bandwidth > 512 || this->preload_threshold > this->reuse ||
-        !this->num_cores || this->num_cores > MAX_CORES) {
-        throw std::invalid_argument("Unsupported MXCore VS/NPE/Reuse/pipeline/TCDM configuration");
-    }
 
     // Initialize interfaces and the clocked FSM
     this->fsm_event = this->event_new(&MXCore::fsm_handler);
@@ -1075,6 +624,13 @@ bool MXCore::clock_soft_clear() {
 /************************************************************
  *              Peripheral Input and Job Control              *
  ************************************************************/
+
+MXCore::OutputJob &MXCore::compute_output() {
+    for (auto &job : output_jobs) if (job.id == compute_output_id) return job;
+    throw std::logic_error("MXCore compute context has no output owner");
+}
+
+std::array<uint32_t, NB_IO_REGS> &MXCore::reg_file() { return this->config_banks[this->running_context]; }
 
 vp::IoReqStatus MXCore::req(vp::Block *__this, vp::IoReq *req) {
     MXCore          *_this = static_cast<MXCore *>(__this);
@@ -1357,9 +913,10 @@ void MXCore::start_next_job(bool overlap) {
     this->deferred_ack_at = -1;
     if (overlap) this->discard_input_padding();
     this->init_input_buffers();
-    if (!pending_standalone.empty())
+    if (!pending_standalone.empty()) {
         this->repack_streams_inputs[STREAM_C].bytes.insert(
             this->repack_streams_inputs[STREAM_C].bytes.end(), pending_standalone.begin(), pending_standalone.end());
+    }
     if (!overlap) {
         this->data_drained = this->scale_drained = false;
         this->result_read_row = 0;
@@ -2774,6 +2331,8 @@ bool MXCore::stream_done(unsigned stream) const {
  *                       Input Buffers                        *
  ************************************************************/
 
+unsigned MXCore::scale_groups_per_vector() const { return std::max(1u, vs / input_block_bytes); }
+
 void MXCore::init_input_buffers() {
     if (this->repack_streams) {
         this->input_push_ready.fill(false);
@@ -3204,12 +2763,4 @@ uint8_t matmul_fp8e5m2(uint32_t *z, const uint32_t *d, const fp8e5m2 *a, const f
         }
     }
     return status;
-}
-
-/************************************************************
- *                    Configuration Check                     *
- ************************************************************/
-
-bool MXCore::power_of_two(unsigned x) {
-    return x && !(x & (x - 1));
 }

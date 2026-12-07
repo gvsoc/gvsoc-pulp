@@ -42,9 +42,6 @@ public:
         if (auto *block = get_js_config()->get("input_block_bytes")) {
             input_block_bytes = block->get_int();
         }
-        if (!mxcore::valid_input_block_bytes(input_block_bytes)) {
-            throw std::invalid_argument("MXCore input_block_bytes must be a power of two in [2,1024]");
-        }
         load_grants(get_js_config()->get_child_str("grant_file"));
         if (!no_stalls && !replay_grants) bank_grant_sampler.emplace(uint32_t(seed), stall_probability);
         auto *entries = get_js_config()->get("jobs");
