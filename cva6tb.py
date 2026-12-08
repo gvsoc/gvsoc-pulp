@@ -36,6 +36,7 @@ try:
 except ImportError:
     from typing_extensions import override  # Python 3.10–3.11
 
+import gvrun.target
 import gvsoc.runner as gvsoc
 import gvsoc.systree as st
 from pulp.cpu.iss.cva6_v2 import Cva6V2
@@ -140,11 +141,18 @@ class Cva6tbChip(st.Component):
 
         super().__init__(parent, name, options=options)
 
+        # The PulpOS port of the board (pulpos.cva6tb)
+        self.set_target_name('cva6tb')
+
         clock = Clock_domain(self, 'clock', frequency=CORE_FREQUENCY)
 
         soc = Soc(self, 'soc', parser)
 
         self.bind(clock, 'out', soc, 'clock')
+
+
+def _is_rtl(args) -> bool:
+    return args is not None and getattr(args, 'platform', None) == 'rtl'
 
 
 class Target(gvsoc.Target):
@@ -158,3 +166,30 @@ class Target(gvsoc.Target):
 
     def __init__(self, parser, options=None, name=None):
         super().__init__(parser, options, model=Cva6tbChip, name=name)
+
+        if _is_rtl(self.args):
+            from pulp.cva6tb.cva6tb_rtl import Cva6tbRtlRunner
+            self.register_runner('rtl', Cva6tbRtlRunner(self))
+
+    # With --platform rtl, the simulation is the testbench of the RTL, an
+    # external process (pulp/cva6tb/cva6tb_rtl.py): commands go to the
+    # registered runner rather than to the GVSoC engine.
+
+    def run(self, args=None):
+        if _is_rtl(args if args is not None else getattr(self, 'args', None)):
+            return gvrun.target.Target.run(self, args)
+        if args is None:
+            return super().run()
+        return super().run(args)
+
+    def generate_all(self, path):
+        # (what the GVSoC engine reads)
+        if not _is_rtl(getattr(self, 'args', None)):
+            super().generate_all(path)
+
+    def handle_command(self, command, args=None):
+        if _is_rtl(args if args is not None else getattr(self, 'args', None)):
+            return gvrun.target.Target.handle_command(self, command, args)
+        if args is None:
+            return super().handle_command(command)
+        return super().handle_command(command, args)

@@ -105,6 +105,9 @@ class AraChip(st.Component):
 
         super(AraChip, self).__init__(parent, name, options=options)
 
+        # The PulpOS port of the board (pulpos.ara_v2)
+        self.set_target_name('ara_v2')
+
         clock = Clock_domain(self, 'clock', frequency=10000000)
 
         soc = Soc(self, 'soc')
