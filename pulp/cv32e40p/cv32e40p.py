@@ -123,8 +123,6 @@ class Cv32e40pIrq(IssModule):
         # extra cycle, a taken branch two (event_implem.hpp)
         iss.isa.add_define('CONFIG_GVSOC_ISS_JUMP_STALL_CYCLES', 1)
         iss.isa.add_define('CONFIG_GVSOC_ISS_TAKEN_BRANCH_STALL_CYCLES', 1)
-        # FPnew detects tininess after rounding (fpnew_fma.sv).
-        iss.add_c_flags(['-DFLEXFLOAT_TININESS_AFTER_ROUNDING=1'])
         iss.isa.add_include('<cpu/iss_v2/include/cores/cv32e40p/irq.hpp>')
         iss.add_sources([
             'cpu/iss_v2/src/irq/irq_riscv.cpp',
