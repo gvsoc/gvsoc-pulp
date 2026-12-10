@@ -4,9 +4,8 @@
 
 # pulp-open_v2 (io_v2 and iss_v2) with a private FPU per core and an FP32 FMA
 # unit with one pipeline register (the PULP cluster of the PULP / Snitch /
-# Spatz comparison). With --platform rtl, the RTL compiled with them
-# (tests/pulp-open/flist.py --nb-fpu 8 --fp32-latency 1,
-# work/svsim_fpu8_lat1).
+# Spatz comparison), now the FPUs of pulp-open_v2 and of the RTL of
+# pulp-platform/pulp c496e05, which --platform rtl runs (work/svsim).
 
 import importlib
 

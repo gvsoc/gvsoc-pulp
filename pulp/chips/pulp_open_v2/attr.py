@@ -43,13 +43,13 @@ class ClusterAttr(Tree):
     """Attributes of the cluster which the RTL platform also needs."""
     def __init__(self, parent, name):
         super().__init__(parent, name)
-        # The FPUs of the cluster: pulp-platform/pulp has 4, shared by the 8
-        # cores, with a combinational FP32 FMA. On the RTL platform, the design
-        # compiled with the same FPUs (flist.py --nb-fpu, --fp32-latency).
-        self.nb_fpu = Value(self, 'nb_fpu', 4, cast=int,
+        # The FPUs of the cluster: pulp-platform/pulp has a private one in each
+        # of the 8 cores, with one pipeline register in the FP32 FMA (C_LAT_FP32
+        # of its RI5CY). The RTL platform has only these.
+        self.nb_fpu = Value(self, 'nb_fpu', 8, cast=int,
             description='Number of FPUs of the cluster, shared by the cores (core i on FPU '
                 'i % nb_fpu): 4, or 8 for one per core')
-        self.fp32_latency = Value(self, 'fp32_latency', 0, cast=int,
+        self.fp32_latency = Value(self, 'fp32_latency', 1, cast=int,
             description='Pipeline registers of the FP32 FMA unit of the FPUs (FP32 add, mul, '
                 'FMA): an instruction using the result waits as many cycles')
 

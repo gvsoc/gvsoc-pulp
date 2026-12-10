@@ -77,6 +77,10 @@ class PulpOpenV2Board(Component):
         # The FC and the cluster PEs with the PULP-NN ISA extension
         config.soc.fc_pulpnn = pulpnn
         config.soc.cluster.pulpnn = pulpnn
+        # pulp-open-nn_v2 runs the pulp-sdk software, written for the mchan
+        # of the cluster before the iDMA
+        if pulpnn:
+            config.soc.cluster.dma = 'mchan'
 
         # Same target name and attribute tree as pulp-open, so that the
         # software is built by the same PulpOS port (pulpos/pulp-open.py), for

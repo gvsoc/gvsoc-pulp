@@ -65,6 +65,8 @@ private:
     // Automatic clock-gating enable (CLUSTER_CLK_GATE register), towards the
     // cluster composite power model.
     vp::WireMaster<bool> clock_gating_en_itf;
+    // Cluster iDMA clock enable (CLUSTER_CFG bit cfg.idma_en_bit)
+    vp::WireMaster<bool> idma_en_itf;
     bool powered;
     int nb_core;
     Core_cluster_ctrl *cores;
@@ -92,6 +94,8 @@ cluster_ctrl::cluster_ctrl(vp::ComponentConf &config)
     new_master_port("hci_ctrl", &this->hci_ctrl_itf);
 
     new_master_port("clock_gating_en", &this->clock_gating_en_itf);
+
+    new_master_port("idma_en", &this->idma_en_itf);
 
     for (int i = 0; i < nb_core; i++)
     {
@@ -174,8 +178,17 @@ void cluster_ctrl::cluster_cfg_req(bool is_write, uint32_t *data)
     {
         this->trace.msg("Writing cluster cfg (value: 0x%x)\n", *data);
         // Only bits 12:0 are implemented (fregfile_dis | hwpe_en | hci_ctrl),
-        // as in the RTL read-back.
-        this->cluster_cfg = *data & 0x1fff;
+        // as in the RTL read-back, and the iDMA clock enable if there is one.
+        uint32_t mask = 0x1fff;
+        if (this->cfg.idma_en_bit >= 0)
+        {
+            mask |= 1u << this->cfg.idma_en_bit;
+        }
+        this->cluster_cfg = *data & mask;
+        if (this->cfg.idma_en_bit >= 0 && this->idma_en_itf.is_bound())
+        {
+            this->idma_en_itf.sync(((*data >> this->cfg.idma_en_bit) & 1) != 0);
+        }
         // Forward the hci_ctrl field to the L1 crossbar. hwpe_en (clock
         // gating) and fregfile_dis are stored for read-back only.
         if (this->hci_ctrl_itf.is_bound())
@@ -298,8 +311,15 @@ void cluster_ctrl::bootaddr_req(int core, bool is_write, uint32_t *data)
     {
         trace.msg("Setting boot address (core: %d, addr: 0x%x)\n", core, *data);
 
-        cores[core].bootaddr_itf.sync((uint64_t)*data);
         cores[core].bootaddr = *data;
+        if (!this->cfg.shared_bootaddr)
+            cores[core].bootaddr_itf.sync((uint64_t)*data);
+        else if (core == 0)
+        {
+            // Every core is wired to register 0 (see the config field)
+            for (int i = 0; i < nb_core; i++)
+                cores[i].bootaddr_itf.sync((uint64_t)*data);
+        }
     }
     else
     {

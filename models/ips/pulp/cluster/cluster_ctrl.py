@@ -11,6 +11,8 @@ from gvsoc.signature import IoV2Sync
 
 class ClusterCtrlConfig(Config):
     nb_core: int = cfg_field(default=0, desc="Number of cores driven by the cluster control unit")
+    idma_en_bit: int = cfg_field(default=-1, desc="Bit of CLUSTER_CFG (offset 0x18) gating the clock of the cluster iDMA, driven on o_IDMA_EN (pulp_cluster 634af87: 17); -1 when the cluster has none")
+    shared_bootaddr: bool = cfg_field(default=False, desc="All cores take the boot address of core 0 (pulp_cluster 634af87 wires boot_addr, not boot_addr[i], to every core); the per-core registers still read back")
 
 
 class ClusterCtrl(Component):
@@ -51,6 +53,11 @@ class ClusterCtrl(Component):
         Synced on every software write.
         """
         self.itf_bind('hci_ctrl', itf, signature='wire<uint32_t>')
+
+    def o_IDMA_EN(self, itf: SlaveItf):
+        """Cluster iDMA clock enable (CLUSTER_CFG bit idma_en_bit), towards the
+        DMA's i_ENABLE. Low at reset, synced on every software write."""
+        self.itf_bind('idma_en', itf, signature='wire<bool>')
 
     def o_CLOCK_GATING_EN(self, itf: SlaveItf):
         """Automatic clock-gating enable (CLUSTER_CLK_GATE register, offset

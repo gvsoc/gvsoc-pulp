@@ -6,15 +6,15 @@
 #
 # pulp-open cluster on io_v2 and iss_v2: 8 Ri5ky PEs, a word-interleaved
 # 16-bank TCDM behind the HCI crossbar, the cluster control unit, the event
-# unit, the cluster DMA (mchan), the cluster timer and the hierarchical
-# instruction cache. Same memory map as the io v1 cluster
+# unit, the cluster DMA, the cluster timer and the hierarchical instruction
+# cache. Same memory map as the io v1 cluster
 # (pulp/chips/pulp_open/cluster.json):
 #
 #   0x1000_0000 .. 0x1000_FFFF  L1 TCDM (64 KB, 16 word-interleaved banks)
 #   0x1020_0000 .. 0x103F_FFFF  cluster peripherals
 #     0x1020_0000  cluster control      0x1020_0400  timer
 #     0x1020_0800  event unit           0x1020_1400  icache control
-#     0x1020_1800  DMA (FC channel)
+#     0x1020_1800  DMA (cluster port)   0x1020_1C00  DMA (FC port, iDMA)
 #     0x1020_4000  event unit per-core demux
 #     0x1020_4400  DMA per-core demux
 #   0x0000_0000 .. 0x003F_FFFF  cluster-local alias of the two above
@@ -33,6 +33,15 @@
 # on its waveforms: core_demux FIFO (1 cycle), per2axi (1 each way), the
 # cluster AXI crossbar (combinational), then the cluster to SoC axi_cdc (see
 # o_SOC), 16 cycles from a core load to its data in the L2.
+#
+# The cluster DMA is the iDMA of pulp_cluster 634af87 (idma_wrap.sv, module
+# dmac_wrap, the cluster of pulp-platform/pulp c496e05) by default: the
+# reg32_3d front-end with a register copy per core (per-core demux) and one
+# for each of the cluster and FC ports, and two half-duplex streams, L1 to
+# AXI and AXI to L1 (ips.pulp.idma_v3.cluster_dma). Its clock is gated by
+# CLUSTER_CFG bit 17 of the cluster control unit. The mchan of the clusters
+# before it (pulp_cluster b6ae547) is kept for the software written for it
+# (pulp-sdk, pulp-open-nn_v2): dma='mchan'.
 
 from __future__ import annotations
 
@@ -48,6 +57,9 @@ from ips.pulp.cluster.cluster_ctrl import ClusterCtrl, ClusterCtrlConfig
 from ips.pulp.cluster.hci import Hci, HciConfig
 from ips.pulp.cluster.cluster_icache import ClusterIcache, ClusterIcacheConfig
 from ips.pulp.mchan.mchan import Mchan, MchanConfig, KIND_BEAT as MCHAN_KIND_BEAT
+from ips.pulp.idma_v3.cluster_dma import ClusterDmaV3
+from ips.pulp.idma_v3.cluster_dma_config import ClusterDmaV3Config
+from ips.pulp.idma_v3.protocol_config import IdmaObiConfig
 from ips.pulp.event_unit.v3.event_unit import EventUnit
 from ips.pulp.timer.timer_v2 import Timer, TimerConfig
 
@@ -58,17 +70,24 @@ class PulpOpenV2ClusterConfig(Config):
     nb_pe:        int = cfg_field(default=8, desc="Number of processing elements")
     isa:          str = cfg_field(default='rv32imfc', desc="Base ISA string of the PEs")
     pulpnn:       bool = cfg_field(default=False, desc="PEs with the PULP-NN ISA extension")
-    nb_fpu:       int = cfg_field(default=4, desc=(
-        "FPUs shared by the PEs, PE i on FPU i % nb_fpu (NB_FPNEW of pulp-platform/pulp: 4, "
-        "8 for a private one per PE)"))
-    fp32_latency: int = cfg_field(default=0, desc=(
-        "Pipeline registers of the FP32 FMA of the FPUs (C_LAT_FP32, 0: combinational)"))
+    nb_fpu:       int = cfg_field(default=8, desc=(
+        "FPUs shared by the PEs, PE i on FPU i % nb_fpu (pulp-platform/pulp: 8, a private "
+        "one per PE)"))
+    fp32_latency: int = cfg_field(default=1, desc=(
+        "Pipeline registers of the FP32 FMA of the FPUs (C_LAT_FP32 of pulp-platform/pulp: 1; "
+        "0: combinational)"))
 
     base:         int = cfg_field(default=0x1000_0000, fmt="hex", desc="Cluster window base")
     size:         int = cfg_field(default=0x0040_0000, fmt="hex", desc="Cluster window size")
 
     ext_axi_width: int = cfg_field(default=8, desc="Cluster<->SoC AXI beat width in bytes")
-    nb_dma_loc_ports: int = cfg_field(default=4, desc="Cluster-DMA word-wide TCDM ports")
+    dma:          str = cfg_field(default='idma', desc=(
+        "Cluster DMA: idma (pulp_cluster 634af87, pulp-platform/pulp c496e05) or mchan (the "
+        "clusters before it, for the software written for them)"))
+    idma_en_bit:  int = cfg_field(default=17, desc=(
+        "CLUSTER_CFG bit gating the clock of the iDMA (idma_en of cluster_control_unit with "
+        "8 HWPE select values)"))
+    nb_dma_loc_ports: int = cfg_field(default=4, desc="Cluster-DMA (mchan) word-wide TCDM ports")
     dma_global_queue_depth: int = cfg_field(default=16, desc=(
         "Cluster-DMA global command queue depth (2*NB_CORES in the RTL dmac_wrap)"))
 
@@ -87,8 +106,10 @@ class PulpOpenV2ClusterConfig(Config):
     event_unit_size:   int = cfg_field(default=0x0000_0800, fmt="hex", desc="Event unit register size")
     icache_ctrl_base:  int = cfg_field(default=0x1020_1400, fmt="hex", desc="Cluster icache control base")
     icache_ctrl_size:  int = cfg_field(default=0x0000_0400, fmt="hex", desc="Cluster icache control size")
-    mchan_base:        int = cfg_field(default=0x1020_1800, fmt="hex", desc="Cluster DMA (FC channel) base")
-    mchan_size:        int = cfg_field(default=0x0000_0400, fmt="hex", desc="Cluster DMA (FC channel) size")
+    mchan_base:        int = cfg_field(default=0x1020_1800, fmt="hex", desc="Cluster DMA (cluster port, mchan FC channel) base")
+    mchan_size:        int = cfg_field(default=0x0000_0400, fmt="hex", desc="Cluster DMA (cluster port, mchan FC channel) size")
+    idma_fc_base:      int = cfg_field(default=0x1020_1C00, fmt="hex", desc="Cluster iDMA FC port base")
+    idma_fc_size:      int = cfg_field(default=0x0000_0400, fmt="hex", desc="Cluster iDMA FC port size")
     event_unit_demux_base: int = cfg_field(default=0x1020_4000, fmt="hex", desc="Event unit demux base")
     event_unit_demux_size: int = cfg_field(default=0x0000_0400, fmt="hex", desc="Event unit demux size")
     mchan_demux_base:  int = cfg_field(default=0x1020_4400, fmt="hex", desc="Cluster DMA per-core demux base")
@@ -147,18 +168,42 @@ class PulpOpenV2Cluster(Component):
             for i in range(config.nb_l1_banks)
         ]
 
-        dma_cfg = MchanConfig(nb_channels=nb_pe + 1,
-                              tcdm_addr_width=config.l1_size.bit_length() - 1,
-                              ext_width=config.ext_axi_width,
-                              nb_loc_ports=config.nb_dma_loc_ports,
-                              global_queue_depth=config.dma_global_queue_depth,
-                              kind=MCHAN_KIND_BEAT)
+        if config.dma not in ('idma', 'mchan'):
+            raise RuntimeError(f'Unknown cluster DMA: {config.dma}')
+        is_idma = config.dma == 'idma'
+
+        if is_idma:
+            # The parameters of dmac_wrap in pulp_cluster: a 64-bit AXI
+            # (AxiDataOutWidth), 256 B bursts (DmaBurstLength 5), 8
+            # outstanding bursts (DmaNumOutstandingBursts), 8 transfers queued
+            # per stream (GLOBAL_QUEUE_DEPTH), the 3-deep buffer and the 2-deep
+            # AW FIFO of the AXI -> OBI back-end, which are the defaults of the
+            # model. A 64-bit access spans 2 banks (TCDM_MEM2BANKS) and the
+            # reads of both streams share one port group (MUX_READ): 2 write
+            # and 2 read word ports. A register copy per core, then the
+            # cluster port and the FC port; the register file is generated
+            # for the 2 streams (NEXT_ID_0 at 0x00C, DONE_ID_0 at 0x014). The
+            # completion event goes to every core.
+            dma_cfg = ClusterDmaV3Config(
+                data_width=config.ext_axi_width,
+                obi=IdmaObiConfig(port_width=4, addr_width=config.l1_size.bit_length() - 1),
+                nb_reg_ports=nb_pe + 2, nb_events=nb_pe, max_num_streams=2)
+            nb_dma_obi_ports = dma_cfg.obi.nb_ports(dma_cfg.data_width)
+            nb_dma_ports = 2 * nb_dma_obi_ports
+        else:
+            dma_cfg = MchanConfig(nb_channels=nb_pe + 1,
+                                  tcdm_addr_width=config.l1_size.bit_length() - 1,
+                                  ext_width=config.ext_axi_width,
+                                  nb_loc_ports=config.nb_dma_loc_ports,
+                                  global_queue_depth=config.dma_global_queue_depth,
+                                  kind=MCHAN_KIND_BEAT)
+            nb_dma_ports = dma_cfg.nb_loc_ports
 
         # nb_pe core masters, the external (SoC -> L1) master, then the DMA
-        # word ports
+        # word ports (iDMA: the write ports then the read ports)
         dma_loc_base = nb_pe + 1
         l1_ico = Hci(self, 'l1_ico', config=HciConfig(
-            nb_masters=dma_loc_base + dma_cfg.nb_loc_ports,
+            nb_masters=dma_loc_base + nb_dma_ports,
             nb_slaves=config.nb_l1_banks,
             interleaving_width=2))
 
@@ -202,10 +247,15 @@ class PulpOpenV2Cluster(Component):
             max_pending_bursts_per_input=8,
             max_input_pending_size=0, combinational=True))
 
-        cluster_ctrl = ClusterCtrl(self, 'cluster_ctrl', config=ClusterCtrlConfig(nb_core=nb_pe))
+        cluster_ctrl = ClusterCtrl(self, 'cluster_ctrl',
+            config=ClusterCtrlConfig(nb_core=nb_pe, shared_bootaddr=True,
+                                     idma_en_bit=config.idma_en_bit if is_idma else -1))
         event_unit = EventUnit(self, 'event_unit', nb_core=nb_pe)
         timer = Timer(self, 'timer', TimerConfig())
-        dma = Mchan(self, 'dma', config=dma_cfg)
+        if is_idma:
+            dma = ClusterDmaV3(self, 'dma', config=dma_cfg)
+        else:
+            dma = Mchan(self, 'dma', config=dma_cfg)
         # As the RTL (PRIVATE_ICACHE): 512 B L0 per core, a 4 KB L1.5 made of
         # one bank per core, each with a 4-entry refill tracker
         # (RefillTracker_4), and refills going to a free way first
@@ -277,22 +327,41 @@ class PulpOpenV2Cluster(Component):
             RouterMapping(base=config.mchan_base, size=config.mchan_size),
             name='dma')
 
-        # DMA data paths
-        for p in range(dma_cfg.nb_loc_ports):
-            dma.o_LOC(p, l1_ico.i_INPUT(dma_loc_base + p))
-        dma.o_EXT(soc_ico.i_INPUT(1))
+        if is_idma:
+            periph_ico.o_MAP(dma.i_INPUT(nb_pe + 1),
+                RouterMapping(base=config.idma_fc_base, size=config.idma_fc_size),
+                name='dma_fc')
+
+            # DMA data paths: the TCDM write ports, then the read ports, and
+            # the AXI read and write masters (one AXI port in the RTL, its
+            # read and write channels apart)
+            for p in range(nb_dma_obi_ports):
+                dma.o_TCDM_WRITE(p, l1_ico.i_INPUT(dma_loc_base + p))
+                dma.o_TCDM_READ(p, l1_ico.i_INPUT(dma_loc_base + nb_dma_obi_ports + p))
+            dma.o_AXI_READ(soc_ico.i_INPUT(1))
+            dma.o_AXI_WRITE(soc_ico.i_INPUT(3))
+            cluster_ctrl.o_IDMA_EN(dma.i_ENABLE())
+        else:
+            for p in range(dma_cfg.nb_loc_ports):
+                dma.o_LOC(p, l1_ico.i_INPUT(dma_loc_base + p))
+            dma.o_EXT(soc_ico.i_INPUT(1))
 
         icache.o_REFILL(soc_ico.i_INPUT(2))
 
         # Events: DMA and timer to every core, FC-channel DMA irq to the cores
-        # and up to the SoC
+        # and up to the SoC. The iDMA completion is one event broadcast to
+        # every core (its irq lines never fire), and its FC-side event.
         for i in range(nb_pe):
             dma.o_EVENT(i, event_unit.i_IN_EVENT(config.dma_event, i))
-            dma.o_IRQ(i, event_unit.i_IN_EVENT(config.dma_irq, i))
-            dma.o_EXT_IRQ(event_unit.i_IN_EVENT(config.dma_ext_event, i))
+            if not is_idma:
+                dma.o_IRQ(i, event_unit.i_IN_EVENT(config.dma_irq, i))
+                dma.o_EXT_IRQ(event_unit.i_IN_EVENT(config.dma_ext_event, i))
             timer.o_IRQ0(event_unit.i_IN_EVENT(config.timer_event_lo, i))
             timer.o_IRQ1(event_unit.i_IN_EVENT(config.timer_event_hi, i))
-        dma.o_EXT_IRQ(self.__i_FC_IRQ())
+        if is_idma:
+            dma.o_FC_EVENT(self.__i_FC_IRQ())
+        else:
+            dma.o_EXT_IRQ(self.__i_FC_IRQ())
 
         self.__o_REF_CLOCK(timer.i_REF_CLOCK())
 

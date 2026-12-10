@@ -60,12 +60,12 @@ def rtl_home():
 
 
 def svsim_name(nb_fpu=4, fp32_latency=0):
-    """The directory, in work, of the design compiled for gvsoc_svsim with these
-    FPUs (attributes cluster/nb_fpu and cluster/fp32_latency, flist.py
-    --nb-fpu and --fp32-latency): svsim for those of pulp-platform/pulp."""
-    if (nb_fpu, fp32_latency) == (4, 0):
-        return 'svsim'
-    return f'svsim_fpu{nb_fpu}_lat{fp32_latency}'
+    """The directory, in work, of the design compiled for gvsoc_svsim: svsim,
+    the only one, whatever the FPUs of the model (attributes cluster/nb_fpu
+    and cluster/fp32_latency). The RTL of pulp-platform/pulp c496e05 has a
+    private FPU in each core with one pipeline register in the FP32 FMA, the
+    FPUs of pulp-open_v2; pulp-open (io v1, 4 shared FPUs) runs it too."""
+    return 'svsim'
 
 
 def svsim_design(nb_fpu=4, fp32_latency=0):
