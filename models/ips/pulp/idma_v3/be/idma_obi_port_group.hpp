@@ -81,7 +81,10 @@ public:
  * port denied by the crossbar holds its request and re-issues it from the
  * retry callback, as the crossbar requires; the next access is issued only
  * when every port of the current one has been granted, at most one access per
- * cycle. Several clients may share the group (the RTL obi_mux in front of the
+ * cycle. A port the interconnect accepts without answering inline
+ * (IO_REQ_GRANTED, a port split again into narrower ones downstream, some of
+ * which wait for their election) counts as granted when its response comes.
+ * Several clients may share the group (the RTL obi_mux in front of the
  * read ports); they are served round-robin.
  *
  * Addresses are masked to the crossbar's local address space.
@@ -155,7 +158,7 @@ private:
     static void done_handler(vp::Block *__this, vp::ClockEvent *event);
     /// Crossbar retry of one port: re-issue its held request inline.
     static void retry_meth(vp::Block *__this, int id, vp::IoRetryChannel channel);
-    /// Never expected: the ports answer inline.
+    /// Response of a port accepted with IO_REQ_GRANTED: its grant.
     static vp::IoRespAck resp_meth(vp::Block *__this, vp::IoReq *req, int id);
     /// One port of the current access was granted.
     void port_granted(int id);

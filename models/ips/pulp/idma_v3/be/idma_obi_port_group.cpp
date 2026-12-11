@@ -236,10 +236,11 @@ void IdmaObiPortGroup::send(IdmaObiClient *client, void *token, uint64_t addr, u
             // once this port wins its election
             this->port_denied[i] = true;
         }
-        else
-        {
-            this->trace.fatal("OBI port group expects inline responses (port: %d)\n", i);
-        }
+        // IO_REQ_GRANTED: the port is granted with its response (resp_meth).
+        // This is a port split again downstream (e.g. a 64-bit port into
+        // two 32-bit ones, the RTL lint_downconv), part of which waits for
+        // its election: the RTL grants the port only once all its parts are,
+        // and the splitter answers once the last one is.
     }
 
     this->in_send = false;
@@ -371,9 +372,10 @@ void IdmaObiPortGroup::retry_meth(vp::Block *__this, int id, vp::IoRetryChannel 
     {
         _this->port_granted(id);
     }
-    else if (status != vp::IO_REQ_DENIED)
+    else if (status == vp::IO_REQ_GRANTED)
     {
-        _this->trace.fatal("OBI port group expects inline responses (port: %d)\n", id);
+        // Granted with its response, see send()
+        _this->port_denied[id] = false;
     }
 }
 
@@ -382,7 +384,13 @@ void IdmaObiPortGroup::retry_meth(vp::Block *__this, int id, vp::IoRetryChannel 
 vp::IoRespAck IdmaObiPortGroup::resp_meth(vp::Block *__this, vp::IoReq *req, int id)
 {
     IdmaObiPortGroup *_this = (IdmaObiPortGroup *)__this;
-    _this->trace.fatal("OBI port group received an asynchronous response (port: %d)\n", id);
+    // A port the interconnect accepted without answering inline (see send()):
+    // it is granted now, its data valid after the latency of the response
+    if (!_this->port_pending[id] || _this->port_denied[id])
+    {
+        _this->trace.fatal("OBI port group received an unexpected response (port: %d)\n", id);
+    }
+    _this->port_granted(id);
     return vp::IO_RESP_ACCEPTED;
 }
 
