@@ -51,3 +51,11 @@ class Cva6V2Config(Cva6Config):
         "Cycles between the dispatch of a mispredicted control flow and the dispatch of the "
         "first instruction on the right path."
     ))
+    lsu_outstanding: int = cfg_field(default=1, dump=True, desc=(
+        "Number of data accesses in flight. 1 serialises an access answered with a "
+        "latency with the next one."
+    ))
+    lsu_outstanding_loads: int = cfg_field(default=0, dump=True, desc=(
+        "Number of the lsu_outstanding accesses which can be loads to an integer register "
+        "(NrLoadBufEntries). 0: all of them."
+    ))

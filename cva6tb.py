@@ -48,6 +48,7 @@ from memory.memory_v3 import MemoryV3Config
 from vp.clock_domain import Clock_domain
 import interco.router_v2 as router_v2
 from interco.router_v2 import RouterConfig, RouterMapping, KIND_BANDWIDTH
+from cache.wt_dcache import WtDcache, WtDcacheConfig, WtDcacheRegion
 import cpu.clint_v2
 import cpu.plic_v2
 import utils.loader.loader_v2 as loader_v2
@@ -59,6 +60,15 @@ DRAM_ALIAS_BASE = 0x40000000
 DRAM_SIZE = 0x10000000
 CORE_FREQUENCY = 1000000000
 RTC_FREQUENCY = 1000000
+SPM_BASE = 0x20000000
+SPM_SIZE = 0x100000
+
+# Latency of the data accesses, from the D$ to the memory and back, at the testbench's
+# default MemDelay 10 (each AXI channel of the DRAM delayer takes 12 cycles). The SPM is
+# directly on the crossbar, the peripherals behind the regbus bridge.
+DRAM_LATENCY = 24
+SPM_LATENCY = 2
+PERIPH_LATENCY = 2
 
 
 class Soc(st.Component):
@@ -79,7 +89,7 @@ class Soc(st.Component):
 
         dram = memory_v3.Memory(self, 'dram', config=MemoryV3Config(size=DRAM_SIZE,
             atomics=True, latency=0))
-        spm = memory_v3.Memory(self, 'spm', config=MemoryV3Config(size=0x100000,
+        spm = memory_v3.Memory(self, 'spm', config=MemoryV3Config(size=SPM_SIZE,
             atomics=True, latency=0))
         regs = Cva6tbRegs(self, 'regs')
         console = Cva6tbConsole(self, 'console')
@@ -103,13 +113,43 @@ class Soc(st.Component):
             remove_base=True), name='dram_alias')
         dram_ico.o_MAP(dram.i_INPUT(), RouterMapping(base=0, size=DRAM_SIZE), name='dram')
 
+        # The data side: the D$ of the core (pulp-v3 cv64a6_imafdc_sv39, wt_dcache) and the
+        # latency of the memories behind it. The instruction fetches go to the memories
+        # directly, with no latency: the I$ is not modelled.
+        dcache = WtDcache(self, 'dcache', config=WtDcacheConfig(
+            cached_regions=[WtDcacheRegion(base=DRAM_BASE, size=0x40000000),
+                WtDcacheRegion(base=SPM_BASE, size=SPM_SIZE)],
+            ni_regions=[WtDcacheRegion(base=0, size=0x20000000)],
+            # Calibrated against the RTL (tests/calibration/targets/cva6, groups dcache,
+            # dmiss, mem, lsu, system): with DRAM_LATENCY, a miss is 35 cycles to its user,
+            # 4 writes in flight take 35 cycles, an atomic 70-85
+            refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
+            alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=40,
+            lrsc_latency=13))
+        dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
+        dbus.o_MAP(dram_ico.i_INPUT(2), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
+            remove_base=True, latency=DRAM_LATENCY), name='dram')
+        dbus.o_MAP(dram_ico.i_INPUT(3), RouterMapping(base=DRAM_ALIAS_BASE, size=DRAM_SIZE,
+            remove_base=True, latency=DRAM_LATENCY), name='dram_alias')
+        # The rest goes to the main crossbar, with its addresses unchanged
+        dbus.o_MAP(ico.i_INPUT(3), RouterMapping(base=SPM_BASE, size=SPM_SIZE,
+            remove_base=False, latency=SPM_LATENCY), name='spm')
+        dbus.o_MAP(ico.i_INPUT(4), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
+            name='periph')
+        dcache.o_OUTPUT(dbus.i_INPUT(0))
+
+        # The LSU of pulp-v3: 2 loads in flight (NrLoadBufEntries) among the accesses, a
+        # store stalls the core for the latency the D$ gives it (store buffer full), a fence
+        # waits for the stores and flushes the pipeline, no write-after-write stall
         host = Cva6V2(self, 'host', config=Cva6V2Config(isa=isa, boot_addr=DRAM_BASE,
-            htif=False))
+            htif=False, lsu_outstanding=4, lsu_outstanding_loads=2,
+            lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True))
 
         loader = loader_v2.ElfLoader(self, 'loader', binary=None)
 
         # io_v2 slaves have a single master, so each master has its own router input
-        host.o_DATA(ico.i_INPUT(0))
+        host.o_DATA(dcache.i_INPUT())
+        host.o_DATA_DRAIN(dcache.i_DRAIN())
         host.o_FETCH(ico.i_INPUT(1))
         loader.o_OUT(ico.i_INPUT(2))
         self.bind(host, 'time', clint, 'time')

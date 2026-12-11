@@ -101,7 +101,8 @@ class Cva6V2(RiscvCommon):
             'regfile': Regfile(scoreboard=True),
             'prefetch': PrefetchSingleLine(),
             # 64-bit data port, so that 8-byte accesses are not split
-            'lsu': LsuV2(width=8),
+            'lsu': LsuV2(width=8, nb_outstanding=config.lsu_outstanding,
+                nb_outstanding_loads=config.lsu_outstanding_loads or None),
             'irq': Irq()
         }
 
