@@ -10,7 +10,7 @@ from .mxcore_utils import quantize_result_to_bf16, quantize_bf16, pack_halfwords
 from .mxcore_gemm_tests import *
 from . import mxcore_gemm_functions
 
-default_path = "./testvectors/"
+default_path = str(Path(__file__).resolve().parent.parent / 'testdata')
 
 def gemm_mxcore_vector_gen(folder_path=default_path, data_type="FP8", acc_data_type="FP32", seed=None, fp9_scale_range=[-127, 128], set_max_fp9=False, set_min_fp9=False, is_fp32_subnormal=False, force_fp32=False, exponent_range_fp32=[-127, 128], force_output_zero=None, mdim=128, kdim=128, ndim=128, mxdotp_vector_size=8, num_mx_units=8, num_out_buffers=4, memory_data_width=32, block_size=32, use_external_data=False, preload=False, block_poison_enable=False, folder_name=None, job_tag=""):
 
@@ -35,16 +35,18 @@ def gemm_mxcore_vector_gen(folder_path=default_path, data_type="FP8", acc_data_t
     if not kdim or kdim % effective_vector_size:
         raise ValueError("K must contain a whole number of input vectors.")
 
-    folder_path = os.path.join(folder_path, folder_name or ("preload" if preload else "nopreload"))
+    group = folder_name or ("preload" if preload else "nopreload")
+    input_path = os.path.join(folder_path, 'input', group)
+    golden_path = os.path.join(folder_path, 'golden', group)
 
     _tag = f"{data_type}_VS{mxdotp_vector_size}_MX{num_mx_units}_O{num_out_buffers}_M{mdim}_K{kdim}_N{ndim}_BS{block_size}{job_tag}"
 
-    memory_file    = os.path.join(folder_path, f"memory/data_memory_{_tag}.txt")
-    result_file    = os.path.join(folder_path, f"result/result_{_tag}.txt")
-    result_mx_file = os.path.join(folder_path, f"result_mx/result_{_tag}.txt")
-    result_mxfp8alt_file = os.path.join(folder_path, f"result_mxfp8alt/result_{_tag}.txt")
-    result_mxfp4_file = os.path.join(folder_path, f"result_mxfp4/result_{_tag}.txt")
-    result_bf16_file = os.path.join(folder_path, f"result_bf16/result_{_tag}.txt")
+    memory_file    = os.path.join(input_path, f"data_memory_{_tag}.txt")
+    result_file    = os.path.join(golden_path, f"result/result_{_tag}.txt")
+    result_mx_file = os.path.join(golden_path, f"result_mx/result_{_tag}.txt")
+    result_mxfp8alt_file = os.path.join(golden_path, f"result_mxfp8alt/result_{_tag}.txt")
+    result_mxfp4_file = os.path.join(golden_path, f"result_mxfp4/result_{_tag}.txt")
+    result_bf16_file = os.path.join(golden_path, f"result_bf16/result_{_tag}.txt")
     # GVSOC consumes these memory and result files directly.
     files = [memory_file, result_file, result_mx_file, result_mxfp8alt_file,
              result_mxfp4_file, result_bf16_file]
@@ -118,7 +120,8 @@ def gemm_mxcore_multi_job_gen(jobs, name, folder_path=default_path, l1_kib=128, 
     l1_bytes   = l1_kib * 1024
     half_bytes = l1_bytes // 2
     line_bytes = memory_data_width // 8
-    out_dir = os.path.join(folder_path, "multicontext")
+    out_dir = os.path.join(folder_path, 'input', 'multicontext')
+    os.makedirs(out_dir, exist_ok=True)
     rows = []
     offset = 0
 
@@ -259,7 +262,7 @@ def quantizer_standalone_gen(folder_path=default_path, input_fmt="FP32", mdim=12
     if input_fmt == "BF16":
         words = [(w & 0xFFFF0000) | (0x00400000 if ((w >> 23) & 0xFF) == 0xFF and (w & 0x7FFFFF) else 0) for w in words]
 
-    folder = os.path.join(folder_path, "standalone", input_fmt)
+    group = os.path.join('standalone', input_fmt)
     tag = f"{input_fmt}_MX{num_mx_units}_O{num_out_buffers}_M{mdim}_N{ndim}_BS{block_size}{job_tag}"
     bytes_per_line = memory_data_width // 8
     segments = [words[k:k + block_size] for k in range(0, len(words), block_size)]
@@ -269,17 +272,17 @@ def quantizer_standalone_gen(folder_path=default_path, input_fmt="FP32", mdim=12
     else:
         memory_lines = [f"{w:08x}" for w in words]
     outputs = {
-        "memory":          ("memory/data_memory", memory_lines),
-        "result":          ("result/result", [f"{w:08x}" for w in words]),
-        "result_bf16":     ("result_bf16/result", pack_halfwords_to_lines([quantize_bf16(w) for w in words], memory_data_width)),
-        "result_mx":       ("result_mx/result", quantize_mx_segments(segments, "FP8", block_size, False, bytes_per_line)),
-        "result_mxfp8alt": ("result_mxfp8alt/result", quantize_mx_segments(segments, "FP8ALT", block_size, False, bytes_per_line)),
-        "result_mxfp4":    ("result_mxfp4/result", quantize_mx_segments(segments, "FP4", block_size, False, bytes_per_line)),
+        "memory":          (os.path.join('input', group, 'data_memory'), memory_lines),
+        "result":          (os.path.join('golden', group, 'result/result'), [f"{w:08x}" for w in words]),
+        "result_bf16":     (os.path.join('golden', group, 'result_bf16/result'), pack_halfwords_to_lines([quantize_bf16(w) for w in words], memory_data_width)),
+        "result_mx":       (os.path.join('golden', group, 'result_mx/result'), quantize_mx_segments(segments, "FP8", block_size, False, bytes_per_line)),
+        "result_mxfp8alt": (os.path.join('golden', group, 'result_mxfp8alt/result'), quantize_mx_segments(segments, "FP8ALT", block_size, False, bytes_per_line)),
+        "result_mxfp4":    (os.path.join('golden', group, 'result_mxfp4/result'), quantize_mx_segments(segments, "FP4", block_size, False, bytes_per_line)),
     }
 
     files = {}
     for key, (prefix, lines) in outputs.items():
-        path = os.path.join(folder, f"{prefix}_{tag}.txt")
+        path = os.path.join(folder_path, f"{prefix}_{tag}.txt")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             for line in lines:

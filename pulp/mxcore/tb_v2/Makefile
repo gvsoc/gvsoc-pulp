@@ -4,7 +4,7 @@ GVSOC_WORKDIR ?= $(abspath $(GVSOC_ROOT)/build/mxcore_tb_v2)
 RTL_VCD ?= $(abspath $(GVSOC_ROOT)/../MXCore/mxcore-rtl/sim/build/wave_timing.vcd)
 RTL_COMPILE_TCL ?= $(abspath $(GVSOC_ROOT)/../MXCore/mxcore-rtl/sim/build/compile.tcl)
 memory_file ?= input.hex
-# Empty selects tb/golden/result_<input suffix>.txt, derived from memory_file.
+# Empty selects ../testdata/golden/result_<input suffix>.txt, derived from memory_file.
 golden_file ?=
 input ?= fp8
 output ?= fp8

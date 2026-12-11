@@ -1,9 +1,12 @@
-.clang-format
-tb/binary
-tb/input
-tb/golden
-output_tb
-build
+/.clang-format
+
+# Shared test data and simulation outputs.
+/testdata/input/
+/testdata/golden/
+/work/regression/
+/tb/output_tb/
+/tb_v2/output_tb_v2/
+/build/
 
 # Local simulation waveforms and logs.
 *.vcd
@@ -13,8 +16,5 @@ build
 transcript
 modelsim.ini
 
-# Local RTL waveform setup; not required by the GVSoC model or testbench.
-/tb/rtl_timing.do
-/tb/rtl_timing_vcd.tcl
-/tb/test1
-tb/reference_before_original_20261129
+# Archived benchmark data.
+/tb/test1/

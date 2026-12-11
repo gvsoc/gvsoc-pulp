@@ -22,12 +22,12 @@ class Testbench(gvsoc.systree.Component):
         memory_file = TargetParameter(self, name='memory_file', value='input.hex',
                                       description='RTL $readmemh input: 32-bit hex words').get_value()
         golden_file = TargetParameter(self, name='golden_file', value='',
-                                      description='PyGolden result hex; defaults to tb/golden/result_<input suffix>.txt').get_value()
+                                      description='PyGolden result hex; defaults to testdata/golden/result_<input suffix>.txt').get_value()
         input_name = Path(memory_file).name
         golden_name = ('result_' + input_name[len('data_memory_'):]
                        if input_name.startswith('data_memory_') else f'result_{Path(input_name).stem}.txt')
         golden_file = (Path(golden_file).expanduser().resolve() if golden_file
-                       else Path(__file__).resolve().parent / 'golden' / golden_name)
+                       else Path(__file__).resolve().parent.parent / 'testdata' / 'golden' / golden_name)
         input_format = TargetParameter(self, name='input', value='fp8',
                                        description='MXCore input format').get_value()    
         output_format = TargetParameter(self, name='output', value='fp8',

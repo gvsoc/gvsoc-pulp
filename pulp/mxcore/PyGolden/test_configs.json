@@ -1,0 +1,5445 @@
+{
+  "defaults": {
+    "block_size": 32,
+    "num_pipe_regs": 4,
+    "tcdm_bw": 512,
+    "prob_stall": 10,
+    "timeout_seconds": 120
+  },
+  "tests": [
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "ci"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "ci"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp4"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp4",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 0,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 128,
+      "N": 64,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "preload": 1,
+      "num_jobs": 4,
+      "jobs_file": 1,
+      "tags": [
+        "ci",
+        "mxfp8alt",
+        "multictx",
+        "preload"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_bf16": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "standalone": 1,
+      "standalone_input": "FP32",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp8alt": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 1,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 128,
+      "quantize": 0,
+      "quantize_mxfp4": 1,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "standalone": 1,
+      "standalone_input": "BF16",
+      "tags": [
+        "ci",
+        "standalone"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 32,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 64,
+      "N": 32,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 64,
+      "N": 32,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 16,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 16,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 16,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 16,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 32,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 32,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 32,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 32,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 16,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 16,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 16,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 16,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 32,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 32,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 32,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 32,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 16,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 16,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 16,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 16,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 32,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 32,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 32,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 32,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 16,
+      "npe": 64,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 8,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 8,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 8,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 32,
+      "K": 8,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 16,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 16,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 16,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 32,
+      "K": 16,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 32,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 8,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 8,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 8,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 8,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 16,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 16,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 16,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 16,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 8,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 8,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 8,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 8,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 16,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 16,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 16,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 16,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 8,
+      "npe": 128,
+      "reuse": 128,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "tags": [
+        "full"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 0,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 2,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP8",
+      "M": 64,
+      "K": 64,
+      "N": 64,
+      "quantize": 1,
+      "no_stalls": 1,
+      "num_jobs": 3,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32,
+      "npe": 32,
+      "reuse": 64,
+      "data_type": "FP4",
+      "M": 128,
+      "K": 128,
+      "N": 128,
+      "quantize": 0,
+      "no_stalls": 0,
+      "num_jobs": 3,
+      "tags": [
+        "multictx"
+      ]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "quant_bf16",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "quant_fp32",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "FP32", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_quant",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "quant_gemm_bf16",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_mx_quant",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_split2",
+      "jobs": [{"kind": "gemm", "M": 64, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "gemm", "M": 64, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "quant_split2",
+      "jobs": [{"kind": "quant", "M": 64, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 64, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "attention_bf16in",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "attention_fp32in",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "FP32", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "FP32", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "FP32", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP4", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP4", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_quant",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP4", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_mx_quant",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 0,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_quant",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 0,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "attention_bf16in",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16"}],
+      "tags": ["overlap_eval_p0"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1, "preload": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_p1",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16", "preload": 1}],
+      "tags": ["overlap_eval_p1"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1, "preload": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_quant_p1",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16", "preload": 1},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p1"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1, "preload": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "quant_gemm_bf16_p1",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16", "preload": 1}],
+      "tags": ["overlap_eval_p1"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1, "preload": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_mx_quant_p1",
+      "jobs": [{"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "MXFP8", "preload": 1},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"}],
+      "tags": ["overlap_eval_p1"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1, "preload": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "gemm_bf16_split2_p1",
+      "jobs": [{"kind": "gemm", "M": 64, "K": 128, "N": 128, "output": "BF16", "preload": 1},
+               {"kind": "gemm", "M": 64, "K": 128, "N": 128, "output": "BF16", "preload": 1}],
+      "tags": ["overlap_eval_p1"]
+    },
+    {
+      "vector_size": 32, "npe": 32, "reuse": 64, "data_type": "FP8", "M": 128, "K": 128, "N": 128, "quantize": 0, "no_stalls": 1, "preload": 1,
+      "jobs_file": 1, "placement": "linear", "mc_load_all": 1, "l1_kib": 512, "timeout_seconds": 900, "seq_name": "attention_bf16in_p1",
+      "jobs": [{"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16", "preload": 1},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "quant", "M": 128, "N": 128, "input_fmt": "BF16", "output": "MXFP8"},
+               {"kind": "gemm", "M": 128, "K": 128, "N": 128, "output": "BF16", "preload": 1}],
+      "tags": ["overlap_eval_p1"]
+    }
+  ]
+}
