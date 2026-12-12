@@ -130,6 +130,9 @@ class PulpOpenV2Cluster(Component):
 
         nb_pe = config.nb_pe
         self._soc_beat_width = config.ext_axi_width
+        # The iDMA cluster is the one of pulp-platform/pulp c496e05, with its
+        # own cluster to SoC path (o_SOC)
+        self._is_idma = config.dma == 'idma'
 
         def rtr_cfg():
             # Untimed demux routers: address decode + forward. Per-bank
@@ -227,18 +230,28 @@ class PulpOpenV2Cluster(Component):
         # cycle, with a register on the request (AR/AW slice) and on the
         # response (R/B slice). Every core's L2 traffic funnels through it,
         # but it does not serialise them: its buffers hold one access per core.
+        # Each core is an AXI ID (its index), and with the iDMA cluster
+        # (pulp_cluster 634af87) the cluster to SoC port is behind an
+        # axi_id_remap with a single ID slot (MaxUniqId = 1): the access of
+        # another core than those in flight in its direction waits for them,
+        # and holds the ones behind it in per2axi.
         per2axi = Fifo(self, 'per2axi', config=FifoConfig(depth=nb_pe, latency=1,
-                       resp_latency=1, max_outstanding=nb_pe))
+                       resp_latency=1, max_outstanding=nb_pe,
+                       one_initiator_in_flight=is_idma))
         # Off-cluster interconnect (RTL cluster_bus axi_xbar): a beat-streaming
         # router. The DMA ext port streams its beats directly; the single-req
         # masters (per2axi, icache refills) get an adapter inserted by the
         # framework on their input. The RTL crossbar has no register on its
         # path: a read goes through in the cycle it arrives, write data one
-        # cycle after its address.
+        # cycle after its address. With the iDMA cluster, its output is the
+        # axi_id_remap above, whose single ID slot also serialises the inputs
+        # (per2axi, iDMA read and write, icache refills, an ID each): reads
+        # and writes of one input at a time, each direction apart.
         soc_ico    = Router(self, 'soc_ico', config=RouterConfig(
             kind=KIND_BEAT, width=config.ext_axi_width,
             max_pending_bursts_per_input=8,
-            max_input_pending_size=0, combinational=True))
+            max_input_pending_size=0, combinational=True,
+            single_id_outputs=is_idma))
         # SoC to cluster AXI slave, behind the SoC to cluster axi_cdc: the
         # cluster AXI crossbar, a beat router as soc_ico, whose outputs get
         # the axi2mem / axi2per adapters inserted by the framework
@@ -406,9 +419,15 @@ class PulpOpenV2Cluster(Component):
         # with the two clocks in phase, a request or a response is out 4
         # cycles after it went in, each way: 3 for the gray-pointer
         # synchronizer and 1 for the spill register at the destination.
+        # The cluster of pulp-platform/pulp c496e05 (iDMA) synchronizes its
+        # side with 3 stages (AxiCdcSyncStages, cluster_domain.sv), the SoC
+        # its own with 2 (the axi_cdc_dst default): on its waveforms a
+        # request is in the SoC 4 cycles after it left the cluster, and the
+        # response back 5 cycles after it left the SoC.
         self.itf_bind('soc', itf, signature=IoV2Beat(self._soc_beat_width),
                       clock_bridge=('cdc_fifo_gray_beh',
-                                    {'k_src_per_dir': 1, 'k_dst_per_dir': 3, 'depth': 8,
+                                    {'k_src_per_dir': 1, 'k_dst_per_dir': 3,
+                                     'k_dst_resp': 4 if self._is_idma else 3, 'depth': 8,
                                      'axi_channels': True}))
 
     def __i_SOC(self) -> SlaveItf:

@@ -194,8 +194,27 @@ class PulpOpenV2Soc(Component):
         # The uDMA ports come last, the other ones keep the port they had
         masters = (['fc_data', 'fc_instr'] + [f'axi_read_{i}' for i in range(nb_axi_lanes)]
             + [f'axi_write_{i}' for i in range(nb_axi_lanes)] + ['udma_ro', 'udma_wo'])
+        # The SoC of the iDMA cluster (pulp-platform/pulp c496e05) arbitrates
+        # each L2 bank with the common_cells rr_arb_tree, whose outcome depends
+        # on the input indices: these are the ones of its soc_interconnect_wrap
+        # (FC data, FC instructions, uDMA TX and RX, debug, the write then the
+        # read lanes of axi64_2_lint32, then 4 HWPE ports), the debug and HWPE
+        # ones unused here. Its priority stays with the input granted alone, so
+        # the iDMA writing to the L2, which takes every bank one cycle in two,
+        # wins each bank against the cores' reads (one more cycle each).
+        idma = cluster_cfg.dma == 'idma'
+        if idma:
+            ico_port = {'fc_data': 0, 'fc_instr': 1, 'udma_ro': 2, 'udma_wo': 3}
+            for i in range(nb_axi_lanes):
+                ico_port[f'axi_write_{i}'] = 5 + i
+                ico_port[f'axi_read_{i}'] = 5 + nb_axi_lanes + i
+            nb_ico_inputs = 5 + 2 * nb_axi_lanes + 4
+        else:
+            ico_port = {name: port for port, name in enumerate(masters)}
+            nb_ico_inputs = len(masters)
         l2_shared_ico = LogIco(self, 'l2_shared_ico', config=LogIcoConfig(
-            nb_masters=len(masters), nb_slaves=config.l2_shared_banks, interleaving_width=2))
+            nb_masters=nb_ico_inputs, nb_slaves=config.l2_shared_banks, interleaving_width=2,
+            rr_arb_tree=idma))
         bridge = Router(self, 'bridge', config=RouterConfig())
         apb = Router(self, 'apb', config=RouterConfig(latency=config.apb_latency))
         # The AXI lanes of lint64_to_32 go straight into the L2 crossbar: no
@@ -239,11 +258,16 @@ class PulpOpenV2Soc(Component):
 
         # AXI
         axi_limiter.o_OUTPUT(axi.i_INPUT(0))
-        # SoC to cluster through the RTL axi_cdc, as the cluster to SoC way
+        # SoC to cluster through the RTL axi_cdc, as the cluster to SoC way.
+        # The iDMA cluster (pulp-platform/pulp c496e05) synchronizes its side
+        # with one more stage than the SoC (see the cluster's o_SOC): there a
+        # request crosses in 5 cycles, its response back in 4.
         axi.o_MAP(cluster.i_INPUT(), mapping=RouterMapping(
             base=cluster_cfg.base, size=cluster_cfg.size, remove_base=False), name='cluster',
-            clock_bridge=('cdc_fifo_gray_beh', {'k_src_per_dir': 1, 'k_dst_per_dir': 3,
-                                                'depth': 8, 'axi_channels': True}))
+            clock_bridge=('cdc_fifo_gray_beh', {'k_src_per_dir': 1,
+                                                'k_dst_per_dir': 4 if idma else 3,
+                                                'k_dst_resp': 3, 'depth': 8,
+                                                'axi_channels': True}))
         axi.o_MAP_DEFAULT(axi_slice.i_INPUT(), name='soc')
         axi_slice.o_OUTPUT(rw_splitter.i_INPUT())
         rw_splitter.o_READ_OUTPUT(axi_read_split.i_INPUT())
@@ -254,7 +278,7 @@ class PulpOpenV2Soc(Component):
 
         # Demuxes: shared L2 to the log interconnect, the rest to the bridge
         for port, name in enumerate(masters):
-            demuxes[name].o_MAP(l2_shared_ico.i_INPUT(port), mapping=RouterMapping(
+            demuxes[name].o_MAP(l2_shared_ico.i_INPUT(ico_port[name]), mapping=RouterMapping(
                 base=config.l2_shared_base, size=config.l2_shared_size), name='l2_shared')
             demuxes[name].o_MAP_DEFAULT(bridge.i_INPUT(port), name='bridge')
 
