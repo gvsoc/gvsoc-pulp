@@ -169,6 +169,8 @@ class Soc(st.Component):
         ibus.o_MAP(ico.i_INPUT(5), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
             name='periph')
         host.o_FETCH(icache.i_INPUT())
+        host.o_FETCH_PROBE(icache.i_PROBE())
+        host.o_FETCH_FILL(icache.i_FILL())
         icache.o_REFILL(ibus.i_INPUT(0))
         host.o_FLUSH_CACHE(icache.i_FLUSH())
         icache.o_FLUSH_ACK(host.i_FLUSH_CACHE_ACK())

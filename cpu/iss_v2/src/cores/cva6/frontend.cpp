@@ -18,6 +18,13 @@ Cva6Frontend::Cva6Frontend(Iss &iss)
     this->queue_cf_depth = CONFIG_GVSOC_CVA6_QUEUE_CF_DEPTH;
     this->queue_restart = CONFIG_GVSOC_CVA6_QUEUE_RESTART;
     this->mispredict_penalty = CONFIG_GVSOC_CVA6_MISPREDICT_PENALTY;
+    this->wrong_path_kill = CONFIG_GVSOC_CVA6_WRONG_PATH_KILL;
+    this->wrong_path_restart = CONFIG_GVSOC_CVA6_WRONG_PATH_RESTART;
+
+#ifdef CONFIG_GVSOC_ISS_LSU_V2
+    this->iss.new_master_port("fetch_probe", &this->probe_itf, (vp::Block *)this);
+    this->iss.new_master_port("fetch_fill", &this->fill_itf, (vp::Block *)this);
+#endif
 }
 
 void Cva6Frontend::predictors_flush()
@@ -61,6 +68,7 @@ void Cva6Frontend::reset(bool active)
         this->nb_cf_dispatched = 0;
         this->nb_branches = 0;
         this->nb_mispredicts = 0;
+        this->nb_wrong_path_misses = 0;
     }
 }
 
@@ -290,7 +298,220 @@ void Cva6Frontend::retire(iss_insn_t *insn)
         this->redirect_cycle = cycles + this->mispredict_penalty;
         this->trace.msg(vp::Trace::LEVEL_DEBUG, "Mispredict (pc: 0x%lx, predicted: 0x%lx, "
             "actual: 0x%lx)\n", pc, this->pending_target, next_pc);
+
+        // The frontend went on along the predicted path until the branch unit resolved
+        // the control flow: from the target fetched 2 cycles after a predicted taken one,
+        // else from the next instruction
+        int64_t free_cycle;
+        if (this->pending_bp_valid)
+        {
+            free_cycle = this->wrong_path_fetch(this->pending_target,
+                this->pending_target & ~(iss_reg_t)3, this->pending_cycle + 2,
+                cycles + this->wrong_path_kill);
+        }
+        else
+        {
+            free_cycle = this->wrong_path_fetch(pc + this->pending_size,
+                (pc + this->pending_size - 1) & ~(iss_reg_t)3, this->pending_cycle,
+                cycles + this->wrong_path_kill);
+        }
+        if (free_cycle >= 0)
+        {
+            this->redirect_cycle = std::max(this->redirect_cycle,
+                free_cycle + this->wrong_path_restart);
+        }
     }
+}
+
+int Cva6Frontend::probe_half(iss_reg_t pc, uint16_t &half, int64_t &latency)
+{
+#ifdef CONFIG_GVSOC_ISS_LSU_V2
+    if (!this->probe_itf.is_bound())
+    {
+        return -1;
+    }
+
+    iss_addr_t phys_addr;
+    if (this->iss.mmu.insn_virt_to_phys_probe(pc, phys_addr))
+    {
+        return -1;
+    }
+
+    vp::IoReq *req = &this->probe_req;
+    req->prepare();
+    req->is_first = true;
+    req->is_last = true;
+    req->burst_id = -1;
+    req->set_addr(phys_addr);
+    req->set_size(2);
+    req->set_is_write(false);
+    req->set_data((uint8_t *)&half);
+    if (this->probe_itf.req(req) != vp::IO_REQ_DONE)
+    {
+        return -1;
+    }
+    latency = req->get_latency();
+    return req->get_resp_status() == vp::IO_RESP_OK ? 1 : 0;
+#else
+    return -1;
+#endif
+}
+
+void Cva6Frontend::fill_line(iss_reg_t pc)
+{
+#ifdef CONFIG_GVSOC_ISS_LSU_V2
+    iss_addr_t phys_addr;
+    if (!this->fill_itf.is_bound() || this->iss.mmu.insn_virt_to_phys_probe(pc, phys_addr))
+    {
+        return;
+    }
+    vp::IoReq *req = &this->fill_req;
+    req->prepare();
+    req->is_first = true;
+    req->is_last = true;
+    req->burst_id = -1;
+    req->set_addr(phys_addr);
+    req->set_size(2);
+    req->set_is_write(false);
+    req->set_data(NULL);
+    this->fill_itf.req(req);
+#endif
+}
+
+int64_t Cva6Frontend::wrong_path_fetch(iss_reg_t pc, iss_reg_t word, int64_t cycle,
+    int64_t kill_cycle)
+{
+    int nb_taken = 0;
+
+    // At most what the instruction queue holds: the back end issues nothing younger than
+    // an unresolved control flow
+    for (int i = 0; i < this->queue_depth; i++)
+    {
+        iss_opcode_t opcode = 0;
+        int size = 2;
+
+        // The 1 or 2 halves of the instruction, each in the word fetched one cycle after
+        // the previous word
+        for (int j = 0; j < size / 2; j++)
+        {
+            iss_reg_t addr = pc + j * 2;
+            if ((addr & ~(iss_reg_t)3) != word)
+            {
+                word = addr & ~(iss_reg_t)3;
+                cycle++;
+            }
+            if (cycle >= kill_cycle)
+            {
+                return -1;
+            }
+
+            uint16_t half;
+            int64_t latency;
+            int status = this->probe_half(addr, half, latency);
+            if (status < 0)
+            {
+                return -1;
+            }
+            if (status == 0)
+            {
+                if (cycle + latency >= kill_cycle)
+                {
+                    this->nb_wrong_path_misses++;
+                    this->trace.msg(vp::Trace::LEVEL_DEBUG, "Wrong-path I$ miss killed (pc: "
+                        "0x%lx, cycle: %ld, refill: %ld)\n", addr, cycle, latency);
+                    return cycle + latency;
+                }
+
+                // The refill returns before the redirect: the line is there and fetch goes on
+                this->trace.msg(vp::Trace::LEVEL_DEBUG, "Wrong-path I$ refill (pc: 0x%lx, "
+                    "cycle: %ld, refill: %ld)\n", addr, cycle, latency);
+                this->fill_line(addr);
+                cycle += latency;
+                int64_t hit_latency;
+                if (this->probe_half(addr, half, hit_latency) != 1)
+                {
+                    return -1;
+                }
+            }
+            else
+            {
+                cycle += latency;
+            }
+            opcode |= (iss_opcode_t)half << (j * 16);
+            if (j == 0 && (half & 3) == 3)
+            {
+                size = 4;
+            }
+        }
+
+        bool is_call;
+        CfType cf = this->classify(opcode, size, is_call);
+        bool bp_valid = false;
+        iss_reg_t target = pc + size;
+
+        switch (cf)
+        {
+            case CF_BRANCH:
+            {
+                BhtEntry &entry = this->bht[this->bht_index(pc)];
+                int64_t imm = this->cf_imm(opcode, size);
+                bp_valid = entry.valid ? entry.counter >= 2 : imm < 0;
+                if (bp_valid)
+                {
+                    target = pc + imm;
+                }
+                break;
+            }
+
+            case CF_JUMP:
+                bp_valid = true;
+                target = pc + this->cf_imm(opcode, size);
+                break;
+
+            case CF_RETURN:
+                if (this->ras[0].valid)
+                {
+                    bp_valid = true;
+                    target = this->ras_pop().ra;
+                    this->trace.msg(vp::Trace::LEVEL_DEBUG, "Wrong-path RAS pop (pc: 0x%lx, "
+                        "ra: 0x%lx)\n", pc, target);
+                }
+                break;
+
+            case CF_JALR:
+            {
+                BtbEntry &entry = this->btb[this->btb_index(pc)];
+                if (entry.valid)
+                {
+                    bp_valid = true;
+                    target = entry.target;
+                }
+                break;
+            }
+
+            default:
+                break;
+        }
+
+        if (is_call)
+        {
+            this->ras_push(pc + size);
+        }
+
+        pc = target;
+        if (bp_valid)
+        {
+            // The address FIFO holds a limited number of predicted control flows
+            if (++nb_taken > this->queue_cf_depth)
+            {
+                return -1;
+            }
+            word = target & ~(iss_reg_t)3;
+            cycle += 2;
+        }
+    }
+
+    return -1;
 }
 
 int64_t Cva6Frontend::queue_bound(bool is_cf)

@@ -52,6 +52,9 @@ class Cva6Frontend(IssModule):
         iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_RESTART', self.config.fetch_queue_restart)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_MISPREDICT_PENALTY', self.config.mispredict_penalty)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_REDIRECT_PENALTY', self.config.redirect_penalty)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_WRONG_PATH_KILL', self.config.wrong_path_kill)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_WRONG_PATH_RESTART',
+            self.config.wrong_path_restart)
         iss.isa.add_include('<cpu/iss_v2/include/cores/cva6/frontend.hpp>')
         iss.add_sources([
             'cpu/iss_v2/src/prefetch/prefetch_single_line.cpp',
@@ -200,6 +203,23 @@ class Cva6V2(RiscvCommon):
             pulp.ara.ara_v2.attach(self, config.vlen, nb_lanes=config.nb_lanes,
                 lane_width=config.lane_width, vlsu_v2=True)
 
+
+    def o_FETCH_PROBE(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the fetch probe port to the probe port of the I$ (cache_v4 i_PROBE).
+
+        The frontend reads through it, without side effect, what it fetches on a mispredicted
+        path, to model the RAS updates and the I$ misses of that path. Optional: unbound, the
+        wrong path is not modelled.
+        """
+        self.itf_bind('fetch_probe', itf, signature=IoV2SingleReq())
+
+    def o_FETCH_FILL(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the fetch fill port to the fill port of the I$ (cache_v4 i_FILL).
+
+        The frontend fills through it a line which missed on a mispredicted path and whose
+        refill returned before the redirect. Optional, with o_FETCH_PROBE.
+        """
+        self.itf_bind('fetch_fill', itf, signature=IoV2SingleReq())
 
     def o_BARRIER_REQ(self, itf: gvsoc.systree.SlaveItf):
         self.itf_bind('barrier_req', itf, signature='wire<bool>')

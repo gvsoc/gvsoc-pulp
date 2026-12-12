@@ -27,6 +27,12 @@
 // every dispatched instruction, checks its outcome against what the predictors say and
 // decides where and when fetch continues. The predictors are looked up and updated at
 // dispatch, which is when the RTL resolves the branch.
+//
+// After a mispredict the frontend went on along the predicted path until the branch unit
+// resolved the control flow. With the I$ probe and fill ports bound, retire() replays that
+// wrong path: its returns pop the RAS, its calls push it, and its I$ misses delay the right
+// path when the redirect kills them, since a killed miss holds the I$ until its refill
+// returns.
 class Cva6Frontend : public PrefetchSingleLine
 {
 public:
@@ -88,6 +94,35 @@ private:
     void ras_push(iss_reg_t ra);
     RasEntry ras_pop();
 
+    // Fetch on the path predicted after a mispredicted control flow, from the instruction at
+    // pc, in the word fetched at cycle (word is the last word fetched), until kill_cycle.
+    // The predictors are read as fetch reads them, and the RAS updated, as on the RTL. An I$
+    // miss stops the frontend until its refill returns: if this is before the redirect the
+    // line is filled and the frontend goes on, else the redirect kills the miss and the I$
+    // stays busy until the refill returns, without filling the line (cva6_icache.sv,
+    // KILL_MISS). Returns the cycle the I$ is free again, or -1 if no miss was killed.
+    int64_t wrong_path_fetch(iss_reg_t pc, iss_reg_t word, int64_t cycle, int64_t kill_cycle);
+    // Reads the 2 bytes of code at pc through the I$ probe, without any side effect: 1 if they
+    // are there, after latency cycles; 0 if they miss the I$, whose refill takes latency
+    // cycles; -1 if this cannot be known (no probe, no translation without a walk)
+    int probe_half(iss_reg_t pc, uint16_t &half, int64_t &latency);
+    // Fills the I$ line of pc, as a refill already completed (cache_v4 fill port)
+    void fill_line(iss_reg_t pc);
+
+#ifdef CONFIG_GVSOC_ISS_LSU_V2
+    static vp::IoRespAck probe_response(vp::Block *__this, vp::IoReq *req)
+    {
+        return vp::IO_RESP_ACCEPTED;
+    }
+    static void probe_retry(vp::Block *__this, vp::IoRetryChannel channel) {}
+    // Probe of the I$ (cache_v4 probe port), for the fetches on a mispredicted path; without
+    // it they are not modelled
+    vp::IoMaster probe_itf{&Cva6Frontend::probe_retry, &Cva6Frontend::probe_response};
+    vp::IoReq probe_req;
+    vp::IoMaster fill_itf{&Cva6Frontend::probe_retry, &Cva6Frontend::probe_response};
+    vp::IoReq fill_req;
+#endif
+
     inline int bht_index(iss_reg_t pc) { return (pc >> 1) & (this->bht.size() - 1); }
     inline int btb_index(iss_reg_t pc) { return (pc >> 1) & (this->btb.size() - 1); }
 
@@ -133,8 +168,11 @@ private:
     int queue_cf_depth;
     int queue_restart;
     int mispredict_penalty;
+    int wrong_path_kill;
+    int wrong_path_restart;
 
     // Statistics
     uint64_t nb_branches;
     uint64_t nb_mispredicts;
+    uint64_t nb_wrong_path_misses;
 };

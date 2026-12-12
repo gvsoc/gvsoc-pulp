@@ -51,6 +51,16 @@ class Cva6V2Config(Cva6Config):
         "Cycles between the dispatch of a mispredicted control flow and the dispatch of the "
         "first instruction on the right path."
     ))
+    wrong_path_kill: int = cfg_field(default=4, dump=True, desc=(
+        "Cycles after the dispatch of a mispredicted control flow during which the frontend "
+        "still fetches on the predicted path (with the fetch_probe port bound to the I$). The "
+        "fetch timeline has the cycles instructions can be dispatched, the I$ is asked for them "
+        "a few cycles earlier, which this window includes."
+    ))
+    wrong_path_restart: int = cfg_field(default=1, dump=True, desc=(
+        "Cycles between the I$ getting free after a miss killed on the wrong path and the "
+        "fetch of the right path."
+    ))
     fu_latencies: bool = cfg_field(default=True, dump=True, desc=(
         "True to model the latencies of the functional units of pulp-v3 (with "
         "branch_prediction, which brings the CVA6 events): the multiplier, the serial "
