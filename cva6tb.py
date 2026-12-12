@@ -49,6 +49,7 @@ from vp.clock_domain import Clock_domain
 import interco.router_v2 as router_v2
 from interco.router_v2 import RouterConfig, RouterMapping, KIND_BANDWIDTH
 from cache.wt_dcache import WtDcache, WtDcacheConfig, WtDcacheRegion
+from cache.cache_v4 import Cache, CacheConfig
 import cpu.clint_v2
 import cpu.plic_v2
 import utils.loader.loader_v2 as loader_v2
@@ -69,6 +70,11 @@ SPM_SIZE = 0x100000
 DRAM_LATENCY = 24
 SPM_LATENCY = 2
 PERIPH_LATENCY = 2
+# The I$ (cva6_icache): size, and the cycles a refill adds on top of the memory latency
+ICACHE_SIZE = 16384
+ICACHE_REFILL_LATENCY = 10
+# Cycles of a flush (fence.i): one set invalidated per cycle
+ICACHE_FLUSH_CYCLES = 256
 
 
 class Soc(st.Component):
@@ -114,8 +120,7 @@ class Soc(st.Component):
         dram_ico.o_MAP(dram.i_INPUT(), RouterMapping(base=0, size=DRAM_SIZE), name='dram')
 
         # The data side: the D$ of the core (pulp-v3 cv64a6_imafdc_sv39, wt_dcache) and the
-        # latency of the memories behind it. The instruction fetches go to the memories
-        # directly, with no latency: the I$ is not modelled.
+        # latency of the memories behind it.
         dcache = WtDcache(self, 'dcache', config=WtDcacheConfig(
             cached_regions=[WtDcacheRegion(base=DRAM_BASE, size=0x40000000),
                 WtDcacheRegion(base=SPM_BASE, size=SPM_SIZE)],
@@ -151,7 +156,21 @@ class Soc(st.Component):
         # io_v2 slaves have a single master, so each master has its own router input
         host.o_DATA(dcache.i_INPUT())
         host.o_DCACHE_CTRL(dcache.i_CTRL())
-        host.o_FETCH(ico.i_INPUT(1))
+        # The instruction side: the I$ of the core (cva6_icache: 16 KB, 4 ways, 16-byte
+        # lines, random replacement once the set is full), refilled from the memories with
+        # their latency, flushed by fence.i
+        icache = Cache(self, 'icache', config=CacheConfig(size=ICACHE_SIZE, line_size=16,
+            ways=4, refill_latency=ICACHE_REFILL_LATENCY, refill_free_way_first=True,
+            flush_cycles=ICACHE_FLUSH_CYCLES))
+        ibus = router_v2.Router(self, 'ibus', config=RouterConfig(kind=KIND_BANDWIDTH))
+        ibus.o_MAP(dram_ico.i_INPUT(4), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
+            remove_base=True, latency=DRAM_LATENCY), name='dram')
+        ibus.o_MAP(ico.i_INPUT(5), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
+            name='periph')
+        host.o_FETCH(icache.i_INPUT())
+        icache.o_REFILL(ibus.i_INPUT(0))
+        host.o_FLUSH_CACHE(icache.i_FLUSH())
+        icache.o_FLUSH_ACK(host.i_FLUSH_CACHE_ACK())
         loader.o_OUT(ico.i_INPUT(2))
         self.bind(host, 'time', clint, 'time')
         loader.o_START(host.i_FETCHEN())

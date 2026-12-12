@@ -23,6 +23,9 @@ Cva6Frontend::Cva6Frontend(Iss &iss)
 void Cva6Frontend::reset(bool active)
 {
     PrefetchSingleLine::reset(active);
+    // The fetch latency (an I$ miss) delays the fetch timeline below instead of stalling
+    // the core
+    this->latency_in_timeline = true;
 
     if (active)
     {
@@ -171,6 +174,10 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
     {
         cycle = std::max(cycle + 1, bound);
     }
+
+    // A word of a line being refilled (I$ miss) is fetched once the line is there, and the
+    // stream goes on from there
+    cycle = std::max(cycle, this->refill_ready);
 
     this->word_addr = last_word;
     this->word_cycle = cycle;
