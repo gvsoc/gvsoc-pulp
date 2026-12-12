@@ -64,6 +64,20 @@ class Cva6V2Config(Cva6Config):
         "Cycles from an interrupt line rising to the core seeing it in mip and taking it (the "
         "registers on the way and the taking at commit)."
     ))
+    tlb_entries: int = cfg_field(default=16, dump=True, desc=(
+        "Entries of the ITLB and of the DTLB (fully associative, tree-PLRU: cva6_tlb.sv), 0 "
+        "for no TLB timing. The shared TLB of pulp-v3 is not used (UseSharedTlb is 0)."
+    ))
+    tlb_walk_cycles: int = cfg_field(default=3, dump=True, desc=(
+        "Cycles of a page-table walk besides its PTE reads (cva6_ptw.sv)."
+    ))
+    tlb_walk_level_cycles: int = cfg_field(default=3, dump=True, desc=(
+        "Cycles of a page-table walk per level read: the grant and the D$ hit of its PTE."
+    ))
+    sfence_cycles: int = cfg_field(default=133, dump=True, desc=(
+        "Cycles sfence.vma holds the page-table walks: the flush of the shared TLB, two cycles "
+        "for each of its 64 sets, with or without an address (cva6_shared_tlb.sv)."
+    ))
     csr_stall: int = cfg_field(default=1, dump=True, desc=(
         "Cycles a CSR instruction holds the issue on top of its own (the access is done at "
         "commit, csr_buffer.sv)."

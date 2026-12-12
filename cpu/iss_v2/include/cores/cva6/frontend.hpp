@@ -83,6 +83,8 @@ private:
     // instruction queue occupancy
     int64_t queue_bound(bool is_cf);
 
+    // Invalidates the BHT, BTB and RAS entries (flush_bp_i)
+    void predictors_flush();
     void ras_push(iss_reg_t ra);
     RasEntry ras_pop();
 

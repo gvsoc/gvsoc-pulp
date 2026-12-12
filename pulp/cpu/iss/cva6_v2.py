@@ -28,7 +28,7 @@ from gvsoc.systree import Component
 import pulp.ara.ara_v2
 import cpu.iss.isa_gen.isa_riscv_gen
 from cpu.iss_v2.riscv import (Arch, ExecInOrder, Regfile, PrefetchSingleLine, Offload, Irq,
-    LsuV2)
+    LsuV2, Mmu)
 from gvsoc.signature import IoV2SingleReq
 from pulp.cpu.iss.cva6_v2_config import Cva6V2Config
 from cpu.iss_v2.riscv import RiscvCommon, IssModule
@@ -172,6 +172,12 @@ class Cva6V2(RiscvCommon):
                 nb_outstanding_loads=config.lsu_outstanding_loads or None),
             'irq': Irq()
         }
+
+        if config.mmu and config.tlb_entries > 0:
+            modules['mmu'] = Mmu(tlb_entries=config.tlb_entries,
+                walk_cycles=config.tlb_walk_cycles,
+                walk_level_cycles=config.tlb_walk_level_cycles,
+                sfence_cycles=config.sfence_cycles)
 
         if config.branch_prediction:
             modules['prefetch'] = Cva6Frontend(config)

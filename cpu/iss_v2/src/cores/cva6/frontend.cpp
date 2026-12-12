@@ -20,6 +20,23 @@ Cva6Frontend::Cva6Frontend(Iss &iss)
     this->mispredict_penalty = CONFIG_GVSOC_CVA6_MISPREDICT_PENALTY;
 }
 
+void Cva6Frontend::predictors_flush()
+{
+    for (BhtEntry &entry : this->bht)
+    {
+        entry.valid = false;
+        entry.counter = 2;
+    }
+    for (BtbEntry &entry : this->btb)
+    {
+        entry.valid = false;
+    }
+    for (RasEntry &entry : this->ras)
+    {
+        entry.valid = false;
+    }
+}
+
 void Cva6Frontend::reset(bool active)
 {
     PrefetchSingleLine::reset(active);
@@ -29,18 +46,10 @@ void Cva6Frontend::reset(bool active)
 
     if (active)
     {
+        this->predictors_flush();
         for (BhtEntry &entry : this->bht)
         {
-            entry.valid = false;
             entry.counter = 0;
-        }
-        for (BtbEntry &entry : this->btb)
-        {
-            entry.valid = false;
-        }
-        for (RasEntry &entry : this->ras)
-        {
-            entry.valid = false;
         }
 
         this->word_addr = -1;
@@ -91,8 +100,19 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
     {
         // Trap, interrupt, xret or any redirect the frontend did not predict nor was told
         // about: taken at commit on CVA6, fetch restarts after the flush
+        this->trace.msg(vp::Trace::LEVEL_DEBUG, "Unpredicted redirect (pc: 0x%lx, expected: "
+            "0x%lx)\n", pc, this->expected_pc);
         this->redirect = true;
         this->redirect_cycle = cycles + CONFIG_GVSOC_CVA6_REDIRECT_PENALTY;
+#if defined(CONFIG_GVSOC_ISS_USER_MODE) || defined(CONFIG_GVSOC_ISS_SUPERVISOR_MODE)
+        // A trap or an xret also flushes the predictors of a core with S or U mode, against
+        // speculative fetches from M-mode (controller.sv, flush_bp). Not the first fetch, which
+        // finds the predictors as reset.
+        if (this->expected_pc != (iss_reg_t)-1)
+        {
+            this->predictors_flush();
+        }
+#endif
     }
 
     // Prediction, done when the word is fetched (frontend.sv)
@@ -174,6 +194,12 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
     {
         cycle = std::max(cycle + 1, bound);
     }
+
+#ifdef CONFIG_GVSOC_ISS_MMU_TLB_ENTRIES
+    // A fetch missing the ITLB waits for the page-table walk
+    cycle += this->walk_pending;
+    this->walk_pending = 0;
+#endif
 
     // A word of a line being refilled (I$ miss) is fetched once the line is there, and the
     // stream goes on from there

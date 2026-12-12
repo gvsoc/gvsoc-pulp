@@ -131,7 +131,7 @@ class Soc(st.Component):
             # chunk of the dirty bytes of its word (Embench statemate)
             refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
             alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=40,
-            lrsc_latency=13, write_chunks=True))
+            lrsc_latency=13, write_chunks=True, ni_write_latency=6))
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(dram_ico.i_INPUT(2), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=True, latency=DRAM_LATENCY), name='dram')
