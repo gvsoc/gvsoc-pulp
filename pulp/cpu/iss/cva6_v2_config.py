@@ -51,6 +51,38 @@ class Cva6V2Config(Cva6Config):
         "Cycles between the dispatch of a mispredicted control flow and the dispatch of the "
         "first instruction on the right path."
     ))
+    fu_latencies: bool = cfg_field(default=True, dump=True, desc=(
+        "True to model the latencies of the functional units of pulp-v3 (with "
+        "branch_prediction, which brings the CVA6 events): the multiplier, the serial "
+        "divider, fpnew's pipeline registers and its iterative divide / square root."
+    ))
+    mul_stall: int = cfg_field(default=1, dump=True, desc=(
+        "Cycles a multiply holds the issue on top of its own (its result shares the write-back "
+        "port of the next instruction)."
+    ))
+    fp_comp_d_latency: int = cfg_field(default=3, dump=True, desc=(
+        "Cycles more before an instruction can use the result of a double add / sub / mul / "
+        "FMA (LAT_COMP_FP64 pipeline registers); independent instructions still issue."
+    ))
+    fp_comp_s_latency: int = cfg_field(default=2, dump=True, desc=(
+        "Same for single precision (LAT_COMP_FP32)."
+    ))
+    fp_noncomp_latency: int = cfg_field(default=1, dump=True, desc=(
+        "Same for the non-computational ops: sign injection, min / max, compares, classify, "
+        "moves (LAT_NONCOMP)."
+    ))
+    fp_conv_latency: int = cfg_field(default=2, dump=True, desc=(
+        "Same for the conversions (LAT_CONV)."
+    ))
+    fdivsqrt_d_cycles: int = cfg_field(default=16, dump=True, desc=(
+        "Cycles a double divide / square root holds the issue (iterative, not pipelined)."
+    ))
+    fdivsqrt_s_cycles: int = cfg_field(default=9, dump=True, desc=(
+        "Same for single precision."
+    ))
+    fdivsqrt_exact_cycles: int = cfg_field(default=4, dump=True, desc=(
+        "Cycles a divide / square root with an exact result holds the issue (it ends early)."
+    ))
     lsu_outstanding: int = cfg_field(default=1, dump=True, desc=(
         "Number of data accesses in flight. 1 serialises an access answered with a "
         "latency with the next one."

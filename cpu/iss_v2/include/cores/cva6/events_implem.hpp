@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <cmath>
+#include <cstring>
 #include <vp/vp.hpp>
 #include <cpu/iss_v2/include/cores/cva6/events.hpp>
 #include <cpu/iss_v2/include/event/event_implem.hpp>
@@ -20,4 +22,97 @@ inline void Cva6Events::event_retire_account(iss_insn_t *insn)
 {
     this->iss.prefetch.retire(insn);
     this->branch_taken = false;
+}
+
+inline void Cva6Events::event_div_account(iss_reg_t dividend, iss_reg_t divisor,
+    bool is_signed, bool is_rem)
+{
+    // serdiv.sv: the operands are aligned on their leading one (for a negative signed
+    // dividend, the leading zero of {~a[62:0], 1}; for a negative divisor, of ~b), then one
+    // cycle per quotient bit. A zero or -1 divisor, or a quotient of zero, ends at once.
+    uint64_t a = dividend, b = divisor;
+    bool a_neg = is_signed && (int64_t)a < 0;
+    bool b_neg = is_signed && (int64_t)b < 0;
+    uint64_t lzc_a_in = a_neg ? ((~a << 1) | 1) : a;
+    uint64_t lzc_b_in = b_neg ? ~b : b;
+    int shift_a = lzc_a_in == 0 ? 64 : __builtin_clzll(lzc_a_in);
+    if (lzc_b_in == 0)
+    {
+        this->unit_cycles = 2;
+        return;
+    }
+    int div_shift = __builtin_clzll(lzc_b_in) - shift_a;
+    this->unit_cycles = div_shift < 0 ? 2 : div_shift + 3;
+}
+
+inline void Cva6Events::event_fdivsqrt_account(uint64_t a, uint64_t b, bool is_sqrt,
+    bool is_double)
+{
+    // The iterative unit ends early when the result is exact
+    bool exact;
+    if (is_double)
+    {
+        double x, y;
+        memcpy(&x, &a, 8);
+        memcpy(&y, &b, 8);
+        double r = is_sqrt ? std::sqrt(x) : x / y;
+        exact = std::isfinite(r) && r != 0 &&
+            (is_sqrt ? std::fma(r, r, -x) == 0 : std::fma(r, y, -x) == 0);
+    }
+    else
+    {
+        float x, y;
+        uint32_t a32 = a, b32 = b;
+        memcpy(&x, &a32, 4);
+        memcpy(&y, &b32, 4);
+        float r = is_sqrt ? std::sqrt(x) : x / y;
+        exact = std::isfinite(r) && r != 0 &&
+            (is_sqrt ? std::fma(r, r, -x) == 0 : std::fma(r, y, -x) == 0);
+    }
+    this->unit_cycles = exact ? CONFIG_GVSOC_CVA6_FDIVSQRT_EXACT_CYCLES :
+        is_double ? CONFIG_GVSOC_CVA6_FDIVSQRT_D_CYCLES : CONFIG_GVSOC_CVA6_FDIVSQRT_S_CYCLES;
+}
+
+inline void Cva6Events::event_insn_latency_account(iss_insn_t *insn, int latency)
+{
+    if (latency == CVA6_LAT_MUL)
+    {
+        this->iss.exec.stall_cycles_inc(CONFIG_GVSOC_CVA6_MUL_STALL);
+        return;
+    }
+    if (latency == CVA6_LAT_DIV || latency == CVA6_LAT_FDIVSQRT)
+    {
+        this->iss.exec.stall_cycles_inc(this->unit_cycles);
+        this->unit_cycles = 0;
+        return;
+    }
+
+    // A result coming later: hold the destination until then
+    uint64_t mask = insn->sb_out_reg_mask;
+    if (mask == 0)
+    {
+        return;
+    }
+    for (uint64_t m = mask; m != 0; m &= m - 1)
+    {
+        this->iss.regfile.sb_reg_invalid_set(__builtin_ctzll(m));
+    }
+    // Registers of an older pending result now written by this one are this one's
+    this->event_result_takeover(mask);
+    this->pending.push_back({mask, this->iss.clock.get_cycles() + latency});
+    this->pending_regs |= mask;
+    this->schedule_release();
+}
+
+inline void Cva6Events::event_result_takeover(uint64_t mask)
+{
+    if ((this->pending_regs & mask) == 0)
+    {
+        return;
+    }
+    for (PendingResult &result : this->pending)
+    {
+        result.reg_mask &= ~mask;
+    }
+    this->pending_regs &= ~mask;
 }

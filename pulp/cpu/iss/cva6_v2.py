@@ -59,16 +59,58 @@ class Cva6Frontend(IssModule):
 
 
 class Cva6Event(IssModule):
-    """Events feeding the CVA6 frontend with the dispatched instructions."""
+    """Events feeding the CVA6 frontend with the dispatched instructions, and modelling the
+    latencies of the functional units."""
+    def __init__(self, config: Cva6V2Config):
+        self.config = config
+
     @override
     def gen(self, iss: RiscvCommon):
+        config = self.config
         iss.isa.add_define('CONFIG_GVSOC_ISS_EVENT', 'Cva6Events')
         iss.isa.add_include('<cpu/iss_v2/include/cores/cva6/events.hpp>')
         iss.isa.add_implem_include('<cpu/iss_v2/include/cores/cva6/events_implem.hpp>')
-        iss.add_sources(['cpu/iss_v2/src/event/event.cpp'])
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_MUL_STALL', config.mul_stall)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_D_CYCLES', config.fdivsqrt_d_cycles)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_S_CYCLES', config.fdivsqrt_s_cycles)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_EXACT_CYCLES',
+            config.fdivsqrt_exact_cycles)
+        iss.add_sources(['cpu/iss_v2/src/event/event.cpp', 'cpu/iss_v2/src/cores/cva6/events.cpp'])
 
 
-isa_instances: dict[str,Isa] = {}
+# Latency codes of the instructions, read by Cva6Events::event_insn_latency_account (kept in
+# sync with events.hpp): below CVA6_LAT_MUL, the cycles more before a dependent instruction
+# can use the result
+CVA6_LAT_MUL = 64
+CVA6_LAT_DIV = 65
+CVA6_LAT_FDIVSQRT = 66
+
+CVA6_MUL = ['mul', 'mulh', 'mulhsu', 'mulhu', 'mulw']
+CVA6_DIV = ['div', 'divu', 'rem', 'remu', 'divw', 'divuw', 'remw', 'remuw']
+
+def cva6_tag_latencies(isa: Isa, config: Cva6V2Config):
+    """Tags the instructions of the ISA with their latency code (fpnew groups of pulp-v3)."""
+    for insn in isa.get_insns():
+        label = insn.label
+        # The FP loads, stores and fences have no class below
+        base = label.split('.')[0]
+        if label in CVA6_MUL:
+            insn.set_latency(CVA6_LAT_MUL)
+        elif label in CVA6_DIV:
+            insn.set_latency(CVA6_LAT_DIV)
+        elif base in ('fdiv', 'fsqrt'):
+            insn.set_latency(CVA6_LAT_FDIVSQRT)
+        elif base in ('fadd', 'fsub', 'fmul', 'fmadd', 'fmsub', 'fnmadd', 'fnmsub'):
+            insn.set_latency(config.fp_comp_d_latency if label.endswith('.d')
+                else config.fp_comp_s_latency)
+        elif base in ('fsgnj', 'fsgnjn', 'fsgnjx', 'fmin', 'fmax', 'feq', 'flt', 'fle',
+                'fclass', 'fmv'):
+            insn.set_latency(config.fp_noncomp_latency)
+        elif base == 'fcvt':
+            insn.set_latency(config.fp_conv_latency)
+
+
+isa_instances: dict[tuple, Isa] = {}
 
 class Cva6V2(RiscvCommon):
     """CVA6 on the io_v2 protocol: the fetch, data and vector ports are io_v2 master ports."""
@@ -83,18 +125,30 @@ class Cva6V2(RiscvCommon):
         # standalone scalar CVA6 and the Ara host core.
         self.has_vector: bool = 'v' in config.isa[4:]
 
-        isa_instance: Isa | None = isa_instances.get(config.isa)
+        # The functional-unit latencies are tags of the instructions: an ISA instance per
+        # set of them
+        fu_latencies = config.branch_prediction and config.fu_latencies
+        latencies = (config.fp_comp_d_latency, config.fp_comp_s_latency,
+            config.fp_noncomp_latency, config.fp_conv_latency) if fu_latencies else None
+        isa_key = (config.isa, latencies)
+        isa_instance: Isa | None = isa_instances.get(isa_key)
 
-        if isa_instances.get(config.isa) is None:
+        if isa_instance is None:
 
             # The instance is named differently from the iss v1 CVA6 one so that both
             # models can coexist in the same build with the same ISA string.
-            isa_instance = cpu.iss.isa_gen.isa_riscv_gen.RiscvIsa("cva6_v2_io_v2_" + config.isa,
+            isa_name = "cva6_v2_io_v2_" + config.isa
+            if latencies is not None:
+                isa_name += '_fu' + ''.join(str(latency) for latency in latencies)
+            isa_instance = cpu.iss.isa_gen.isa_riscv_gen.RiscvIsa(isa_name,
                 config.isa, inc_user=True)
-            isa_instances[config.isa] = isa_instance
+            isa_instances[isa_key] = isa_instance
 
             if self.has_vector:
                 pulp.ara.ara_v2.extend_isa(isa_instance)
+
+            if fu_latencies:
+                cva6_tag_latencies(isa_instance, config)
 
         modules: dict[str, IssModule] = {
             'exec': ExecInOrder(scoreboard=True),
@@ -108,7 +162,7 @@ class Cva6V2(RiscvCommon):
 
         if config.branch_prediction:
             modules['prefetch'] = Cva6Frontend(config)
-            modules['event'] = Cva6Event()
+            modules['event'] = Cva6Event(config)
 
         if self.has_vector:
             modules['arch'] = Arch('Ara')
