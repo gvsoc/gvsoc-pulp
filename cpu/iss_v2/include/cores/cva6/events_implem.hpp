@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vp/vp.hpp>
@@ -73,20 +74,65 @@ inline void Cva6Events::event_fdivsqrt_account(uint64_t a, uint64_t b, bool is_s
         is_double ? CONFIG_GVSOC_CVA6_FDIVSQRT_D_CYCLES : CONFIG_GVSOC_CVA6_FDIVSQRT_S_CYCLES;
 }
 
+inline bool Cva6Events::event_irq_deferred()
+{
+    return this->iss.clock.get_cycles() < this->long_commit;
+}
+
+inline bool Cva6Events::event_insn_issue_blocked(iss_insn_t *insn)
+{
+    int latency = insn->latency;
+    if (latency == CVA6_LAT_LSU)
+    {
+        return false;
+    }
+    int64_t cycles = this->iss.clock.get_cycles();
+    if ((latency >= CVA6_LAT_FP && latency < CVA6_LAT_MUL) || latency == CVA6_LAT_FDIVSQRT)
+    {
+        return cycles < this->fpu_free;
+    }
+    return cycles < this->flu_free;
+}
+
 inline void Cva6Events::event_insn_latency_account(iss_insn_t *insn, int latency)
 {
+    int64_t cycles = this->iss.clock.get_cycles();
+    int64_t window_done = -1;
+
+    if (latency == CVA6_LAT_LSU)
+    {
+        return;
+    }
     if (latency == CVA6_LAT_MUL)
     {
         this->iss.exec.stall_cycles_inc(CONFIG_GVSOC_CVA6_MUL_STALL);
         return;
     }
-    if (latency == CVA6_LAT_DIV || latency == CVA6_LAT_FDIVSQRT)
+    if (latency >= CVA6_LAT_FP && latency < CVA6_LAT_MUL)
     {
-        this->iss.exec.stall_cycles_inc(this->unit_cycles);
-        this->unit_cycles = 0;
-        return;
+        latency -= CVA6_LAT_FP;
     }
-    if (latency == CVA6_LAT_CSR)
+    else if (latency == CVA6_LAT_DIV)
+    {
+        this->flu_free = cycles + this->unit_cycles + 1;
+        latency = this->unit_cycles;
+        this->unit_cycles = 0;
+        window_done = cycles + latency;
+    }
+    else if (latency == CVA6_LAT_FDIVSQRT)
+    {
+        // Busy unit: the op waits in the hold register, the FPU takes nothing else meanwhile
+        int64_t start = std::max(cycles, this->fdivsqrt_free);
+        if (start > cycles)
+        {
+            this->fpu_free = start;
+        }
+        this->fdivsqrt_free = start + this->unit_cycles + 1;
+        latency = start - cycles + this->unit_cycles + CONFIG_GVSOC_CVA6_FDIVSQRT_RESULT_LATENCY;
+        this->unit_cycles = 0;
+        window_done = cycles + latency;
+    }
+    else if (latency == CVA6_LAT_CSR)
     {
         // A write: csrrw(i), or a set / clear with a source (the decoder turns the others
         // into reads). The flushing ones: fflags, frm, fcsr, sstatus, satp, mstatus.
@@ -101,6 +147,12 @@ inline void Cva6Events::event_insn_latency_account(iss_insn_t *insn, int latency
         latency = CONFIG_GVSOC_CVA6_CSR_LATENCY;
     }
 
+    if (window_done >= 0)
+    {
+        this->iss.exec.issue_window_occupy(window_done);
+        this->long_commit = std::max(this->long_commit, window_done + 1);
+    }
+
     // A result coming later: hold the destination until then
     uint64_t mask = insn->sb_out_reg_mask;
     if (mask == 0)
@@ -113,7 +165,7 @@ inline void Cva6Events::event_insn_latency_account(iss_insn_t *insn, int latency
     }
     // Registers of an older pending result now written by this one are this one's
     this->event_result_takeover(mask);
-    this->pending.push_back({mask, this->iss.clock.get_cycles() + latency});
+    this->pending.push_back({mask, cycles + latency});
     this->pending_regs |= mask;
     this->schedule_release();
 }

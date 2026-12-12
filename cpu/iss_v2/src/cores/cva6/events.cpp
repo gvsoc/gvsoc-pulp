@@ -20,6 +20,10 @@ void Cva6Events::reset(bool active)
         this->pending.clear();
         this->pending_regs = 0;
         this->unit_cycles = 0;
+        this->flu_free = 0;
+        this->fdivsqrt_free = 0;
+        this->fpu_free = 0;
+        this->long_commit = 0;
     }
 }
 

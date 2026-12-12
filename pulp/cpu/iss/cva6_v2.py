@@ -86,19 +86,28 @@ class Cva6Event(IssModule):
         iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_S_CYCLES', config.fdivsqrt_s_cycles)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_EXACT_CYCLES',
             config.fdivsqrt_exact_cycles)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_RESULT_LATENCY',
+            config.fdivsqrt_result_latency)
         iss.add_sources(['cpu/iss_v2/src/event/event.cpp', 'cpu/iss_v2/src/cores/cva6/events.cpp'])
 
 
-# Latency codes of the instructions, read by Cva6Events::event_insn_latency_account (kept in
-# sync with events.hpp): below CVA6_LAT_MUL, the cycles more before a dependent instruction
-# can use the result
+# Latency codes of the instructions, read by Cva6Events (kept in sync with events.hpp). They
+# also give the functional unit, for its structural hazards: CVA6_LAT_FP + n, an FPU op whose
+# result a dependent instruction can use n cycles more later; CVA6_LAT_FDIVSQRT, the FPU's
+# divide / square root; CVA6_LAT_LSU, a load, store or atomic; the others (untagged
+# included), the fixed-latency unit (ALU, branch, CSR, multiplier, divider).
+CVA6_LAT_FP = 32
 CVA6_LAT_MUL = 64
 CVA6_LAT_DIV = 65
 CVA6_LAT_FDIVSQRT = 66
 CVA6_LAT_CSR = 67
+CVA6_LAT_LSU = 68
 
 CVA6_MUL = ['mul', 'mulh', 'mulhsu', 'mulhu', 'mulw']
 CVA6_DIV = ['div', 'divu', 'rem', 'remu', 'divw', 'divuw', 'remw', 'remuw']
+CVA6_LSU = ['lb', 'lh', 'lw', 'ld', 'lbu', 'lhu', 'lwu', 'sb', 'sh', 'sw', 'sd', 'flw', 'fld',
+    'fsw', 'fsd', 'c.lw', 'c.ld', 'c.sw', 'c.sd', 'c.lwsp', 'c.ldsp', 'c.swsp', 'c.sdsp',
+    'c.flw', 'c.fld', 'c.fsw', 'c.fsd', 'c.flwsp', 'c.fldsp', 'c.fswsp', 'c.fsdsp']
 # wfi is done by csr_regfile at commit too: it holds the issue like a CSR read
 CVA6_CSR = ['csrrw', 'csrrs', 'csrrc', 'csrrwi', 'csrrsi', 'csrrci', 'wfi']
 
@@ -106,9 +115,10 @@ def cva6_tag_latencies(isa: Isa, config: Cva6V2Config):
     """Tags the instructions of the ISA with their latency code (fpnew groups of pulp-v3)."""
     for insn in isa.get_insns():
         label = insn.label
-        # The FP loads, stores and fences have no class below
         base = label.split('.')[0]
-        if label in CVA6_MUL:
+        if label in CVA6_LSU or base in ('lr', 'sc') or base.startswith('amo'):
+            insn.set_latency(CVA6_LAT_LSU)
+        elif label in CVA6_MUL:
             insn.set_latency(CVA6_LAT_MUL)
         elif label in CVA6_DIV:
             insn.set_latency(CVA6_LAT_DIV)
@@ -117,13 +127,13 @@ def cva6_tag_latencies(isa: Isa, config: Cva6V2Config):
         elif base in ('fdiv', 'fsqrt'):
             insn.set_latency(CVA6_LAT_FDIVSQRT)
         elif base in ('fadd', 'fsub', 'fmul', 'fmadd', 'fmsub', 'fnmadd', 'fnmsub'):
-            insn.set_latency(config.fp_comp_d_latency if label.endswith('.d')
-                else config.fp_comp_s_latency)
+            insn.set_latency(CVA6_LAT_FP + (config.fp_comp_d_latency if label.endswith('.d')
+                else config.fp_comp_s_latency))
         elif base in ('fsgnj', 'fsgnjn', 'fsgnjx', 'fmin', 'fmax', 'feq', 'flt', 'fle',
                 'fclass', 'fmv'):
-            insn.set_latency(config.fp_noncomp_latency)
+            insn.set_latency(CVA6_LAT_FP + config.fp_noncomp_latency)
         elif base == 'fcvt':
-            insn.set_latency(config.fp_conv_latency)
+            insn.set_latency(CVA6_LAT_FP + config.fp_conv_latency)
 
 
 isa_instances: dict[tuple, Isa] = {}

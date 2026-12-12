@@ -86,7 +86,8 @@ class Cva6V2Config(Cva6Config):
     fu_latencies: bool = cfg_field(default=True, dump=True, desc=(
         "True to model the latencies of the functional units of pulp-v3 (with "
         "branch_prediction, which brings the CVA6 events): the multiplier, the serial "
-        "divider, fpnew's pipeline registers and its iterative divide / square root."
+        "divider, fpnew's pipeline registers and its iterative divide / square root, and "
+        "the structural hazards per unit at issue."
     ))
     redirect_penalty: int = cfg_field(default=6, dump=True, desc=(
         "Cycles before the frontend fetches the target of a redirect it did not predict (a "
@@ -139,14 +140,19 @@ class Cva6V2Config(Cva6Config):
     fp_conv_latency: int = cfg_field(default=2, dump=True, desc=(
         "Same for the conversions (LAT_CONV)."
     ))
-    fdivsqrt_d_cycles: int = cfg_field(default=16, dump=True, desc=(
-        "Cycles a double divide / square root holds the issue (iterative, not pipelined)."
+    fdivsqrt_d_cycles: int = cfg_field(default=18, dump=True, desc=(
+        "Cycles a double divide / square root keeps the iterative unit of fpnew busy: the "
+        "next one waits in the hold register of fpu_wrap, which holds the FPU ops meanwhile."
     ))
-    fdivsqrt_s_cycles: int = cfg_field(default=9, dump=True, desc=(
+    fdivsqrt_s_cycles: int = cfg_field(default=11, dump=True, desc=(
         "Same for single precision."
     ))
-    fdivsqrt_exact_cycles: int = cfg_field(default=4, dump=True, desc=(
-        "Cycles a divide / square root with an exact result holds the issue (it ends early)."
+    fdivsqrt_exact_cycles: int = cfg_field(default=6, dump=True, desc=(
+        "Same for a divide / square root with an exact result (it ends early)."
+    ))
+    fdivsqrt_result_latency: int = cfg_field(default=3, dump=True, desc=(
+        "Cycles more, after the divide / square root frees its unit, before an instruction "
+        "can use its result (the output registers of fpnew)."
     ))
     lsu_outstanding: int = cfg_field(default=1, dump=True, desc=(
         "Number of data accesses in flight. 1 serialises an access answered with a "
