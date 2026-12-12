@@ -51,6 +51,19 @@ class Cva6V2Config(Cva6Config):
         "Cycles between the dispatch of a mispredicted control flow and the dispatch of the "
         "first instruction on the right path."
     ))
+    misaligned_trap: bool = cfg_field(default=True, dump=True, desc=(
+        "True if a misaligned load or store traps (load / store address misaligned, the "
+        "address in mtval and stval), as on the RTL, which has no hardware support for them; "
+        "False to perform them."
+    ))
+    misaligned_load_trap_cycles: int = cfg_field(default=2, dump=True, desc=(
+        "Cycles a misaligned load takes more than other exceptions to trap: the load unit "
+        "reports it through its pipeline register (NrLoadPipeRegs)."
+    ))
+    misaligned_store_trap_cycles: int = cfg_field(default=1, dump=True, desc=(
+        "Cycles a misaligned store takes more than other exceptions to trap: the store unit "
+        "reports it a cycle later."
+    ))
     wrong_path_kill: int = cfg_field(default=4, dump=True, desc=(
         "Cycles after the dispatch of a mispredicted control flow during which the frontend "
         "still fetches on the predicted path (with the fetch_probe port bound to the I$). The "

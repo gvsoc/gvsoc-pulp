@@ -190,10 +190,18 @@ class Cva6V2(RiscvCommon):
             modules['arch'] = Arch('Ara')
             modules['offload'] = Offload()
 
-        super().__init__(parent, name, config=config, isa=isa_instance, modules=modules)
+        # pulp-v3 has no hardware support for misaligned accesses: they trap
+        super().__init__(parent, name, config=config, isa=isa_instance, modules=modules,
+            handle_misaligned=not config.misaligned_trap)
 
         # The core supports user mode, so that mret/sret fall back to it
         self.add_c_flags(['-DCONFIG_GVSOC_ISS_USER_MODE=1'])
+
+        if config.misaligned_trap:
+            self.add_c_flags([
+                f'-DCONFIG_GVSOC_ISS_MISALIGNED_LOAD_TRAP_CYCLES={config.misaligned_load_trap_cycles}',
+                f'-DCONFIG_GVSOC_ISS_MISALIGNED_STORE_TRAP_CYCLES={config.misaligned_store_trap_cycles}',
+            ])
 
         if self.has_vector:
             self.add_sources([
