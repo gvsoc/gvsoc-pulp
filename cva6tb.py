@@ -143,13 +143,14 @@ class Soc(st.Component):
         # waits for the stores and flushes the pipeline, no write-after-write stall
         host = Cva6V2(self, 'host', config=Cva6V2Config(isa=isa, boot_addr=DRAM_BASE,
             htif=False, lsu_outstanding=4, lsu_outstanding_loads=2,
-            lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True))
+            lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True,
+            lsu_dcache_csr=0x7C1))
 
         loader = loader_v2.ElfLoader(self, 'loader', binary=None)
 
         # io_v2 slaves have a single master, so each master has its own router input
         host.o_DATA(dcache.i_INPUT())
-        host.o_DATA_DRAIN(dcache.i_DRAIN())
+        host.o_DCACHE_CTRL(dcache.i_CTRL())
         host.o_FETCH(ico.i_INPUT(1))
         loader.o_OUT(ico.i_INPUT(2))
         self.bind(host, 'time', clint, 'time')
