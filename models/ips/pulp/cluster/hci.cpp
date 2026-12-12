@@ -24,7 +24,18 @@
 //                               have a request. The HW arbitration trees
 //                               are binary trees of round-robin 2:1 nodes;
 //                               the flat round-robin inside a group is an
-//                               approximation of that.
+//                               approximation of that. With rr_arb_tree the
+//                               election is instead the one of the newer
+//                               HCI (hci_log_interconnect on the
+//                               tcdm_interconnect LIC xbar): one
+//                               common_cells rr_arb_tree with FairArb over
+//                               all the narrow masters, per bank. Where both
+//                               halves of a tree node request, bit `level`
+//                               of the bank priority picks the upper one;
+//                               after a grant the priority goes to the first
+//                               requester above the winner, else to the
+//                               lowest one, so a master granted alone keeps
+//                               it.
 //   - hci_hwpe_interconnect:    one request = one wide transaction. A wide
 //                               request covers a contiguous byte range
 //                               spanning up to nb_slaves consecutive
@@ -135,6 +146,8 @@ struct BankState
     // (true: the second group has priority when both request).
     int rr_next_group[2] = {0, 0};
     bool group1_prio = false;
+    // rr_arb_tree election: the priority of the tree (rr_q of the HW)
+    int rr_prio = 0;
     // Requests wanting this bank and not served this cycle, high-Z otherwise.
     vp::Signal<uint8_t> denied;
 };
@@ -201,6 +214,9 @@ private:
     // Find the first set bit at or after `rr_next` in a `nb`-wide mask,
     // wrapping. Returns the bit index in [0, nb); precondition: mask != 0.
     int       pick_winner   (uint64_t mask, int rr_next, int nb) const;
+    // Winner of the rr_arb_tree election of a bank among the masters of
+    // `mask` (precondition: mask != 0), and the bank priority updated.
+    int       pick_winner_rr_tree(BankState *bank, uint64_t mask);
 
     // Set of banks touched by a wide request [addr, addr+size).
     uint64_t        compute_bank_mask(uint64_t addr, uint64_t size);
@@ -219,6 +235,8 @@ private:
     // (0: flat election).
     int nb_group0_masters = 0;
     uint64_t group0_mask = 0;
+    // Config field ``rr_arb_tree``
+    bool rr_arb_tree = false;
     int nb_slaves = 0;
     int interleaving_width = 0;
     int nb_wide_masters = 0;
@@ -362,6 +380,7 @@ Hci::Hci(vp::ComponentConf &config)
     this->interleaving_width = this->cfg.interleaving_width;
     this->nb_wide_masters    = this->cfg.nb_wide_masters;
     this->nb_group0_masters  = this->cfg.nb_group0_masters;
+    this->rr_arb_tree        = this->cfg.rr_arb_tree;
     this->cfg_wide_max_stall = this->cfg.wide_max_stall;
     this->cfg_wide_prio      = this->cfg.wide_prio;
     this->wide_max_stall     = this->cfg_wide_max_stall;
@@ -371,6 +390,8 @@ Hci::Hci(vp::ComponentConf &config)
 
     vp_assert_always(this->nb_masters > 0 && this->nb_masters <= 64, &this->trace,
         "nb_masters must be in (0, 64], got %d\n", this->nb_masters);
+    vp_assert_always(!this->rr_arb_tree || this->nb_group0_masters == 0, &this->trace,
+        "rr_arb_tree and nb_group0_masters are exclusive\n");
     vp_assert_always(this->nb_group0_masters >= 0 && this->nb_group0_masters <= this->nb_masters,
         &this->trace, "nb_group0_masters must be in [0, nb_masters], got %d\n",
         this->nb_group0_masters);
@@ -439,6 +460,7 @@ void Hci::reset(bool active)
             b->rr_next_group[0] = 0;
             b->rr_next_group[1] = 0;
             b->group1_prio = false;
+            b->rr_prio = 0;
         }
         for (auto &w : this->wides)
         {
@@ -465,6 +487,30 @@ uint64_t Hci::decode_offset(uint64_t offset) const
     uint64_t iw_mask  = (iw == 0) ? 0 : ((((uint64_t)1) << iw) - 1);
     uint64_t hi_shift = (uint64_t)this->slave_bits + iw;
     return ((offset >> hi_shift) << iw) | (offset & iw_mask);
+}
+
+int Hci::pick_winner_rr_tree(BankState *bank, uint64_t mask)
+{
+    int levels = ceil_log2_u((unsigned int)this->nb_masters);
+    int prio = bank->rr_prio;
+    int lo = 0;
+    // From the root: where both halves request, the priority bit of the
+    // level picks the upper one
+    for (int bit = levels - 1; bit >= 0; bit--)
+    {
+        int half = 1 << bit;
+        uint64_t lower = (mask >> lo) & ((1ULL << half) - 1);
+        uint64_t upper = half >= 64 ? 0 : (mask >> (lo + half)) & ((1ULL << half) - 1);
+        if (upper && (!lower || ((prio >> bit) & 1)))
+        {
+            lo += half;
+        }
+    }
+    // FairArb: the next priority is the first requester above the current
+    // one, else the lowest requester
+    uint64_t above = prio >= 63 ? 0 : mask & ~((2ULL << prio) - 1);
+    bank->rr_prio = __builtin_ctzll(above ? above : mask);
+    return lo;
 }
 
 int Hci::pick_winner(uint64_t mask, int rr_next, int nb) const
@@ -697,7 +743,11 @@ void Hci::serve_narrow(uint64_t &taken)
         if (taken & (1ULL << bank->id)) continue;
 
         int winner;
-        if (this->nb_group0_masters == 0)
+        if (this->rr_arb_tree)
+        {
+            winner = this->pick_winner_rr_tree(bank.get(), bank->pending_mask);
+        }
+        else if (this->nb_group0_masters == 0)
         {
             winner = this->pick_winner(bank->pending_mask, bank->rr_next, nb);
             bank->rr_next = (winner + 1) % nb;

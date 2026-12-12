@@ -203,12 +203,17 @@ class PulpOpenV2Cluster(Component):
             nb_dma_ports = dma_cfg.nb_loc_ports
 
         # nb_pe core masters, the external (SoC -> L1) master, then the DMA
-        # word ports (iDMA: the write ports then the read ports)
+        # word ports (iDMA: the write ports then the read ports). The RTL
+        # with the iDMA (its HCI on the tcdm_interconnect LIC) elects each
+        # bank with a common_cells rr_arb_tree (rr_arb_tree), the cores on its
+        # first inputs as here: a core granted alone keeps the priority of
+        # the bank, which changes how often the cores conflict again.
         dma_loc_base = nb_pe + 1
         l1_ico = Hci(self, 'l1_ico', config=HciConfig(
             nb_masters=dma_loc_base + nb_dma_ports,
             nb_slaves=config.nb_l1_banks,
-            interleaving_width=2))
+            interleaving_width=2,
+            rr_arb_tree=is_idma))
 
         periph_ico = Router(self, 'periph_ico', config=rtr_cfg())
         # Core-demux peripheral path, one per PE (RTL core_demux periph_FIFO):

@@ -18,6 +18,7 @@ class HciConfig(Config):
     wide_max_stall:     int = cfg_field(default=0, desc="Consecutive conflict cycles after which the low-priority side gets one exclusive cycle (0 disables, HW low_prio_max_stall)")
     wide_prio:          bool = cfg_field(default=False, desc="Give the wide side priority over the narrow side (HW hwpe_prio)")
     nb_group0_masters:  int = cfg_field(default=0, desc="Narrow masters [0, n) form the first arbitration group and the rest the second (HW XBAR_TCDM CH0 cores / CH1 DMA+ext: round-robin inside each group, then a per-bank 2:1 round-robin between the groups); 0 keeps one flat round-robin over all narrow masters")
+    rr_arb_tree:        bool = cfg_field(default=False, desc="Narrow election of the common_cells rr_arb_tree with FairArb of the HW tcdm_interconnect LIC (hci_log_interconnect of the newer HCI): a binary tree over all narrow masters whose per-bank priority, after a grant, goes to the first requester above the winner, else to the lowest one, so that a master granted alone keeps it. Not with nb_group0_masters")
 
 
 class Hci(Component):
