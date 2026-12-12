@@ -51,6 +51,7 @@ class Cva6Frontend(IssModule):
         iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_CF_DEPTH', self.config.fetch_queue_cf_depth)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_RESTART', self.config.fetch_queue_restart)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_MISPREDICT_PENALTY', self.config.mispredict_penalty)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_REDIRECT_PENALTY', self.config.redirect_penalty)
         iss.isa.add_include('<cpu/iss_v2/include/cores/cva6/frontend.hpp>')
         iss.add_sources([
             'cpu/iss_v2/src/prefetch/prefetch_single_line.cpp',
@@ -71,6 +72,13 @@ class Cva6Event(IssModule):
         iss.isa.add_include('<cpu/iss_v2/include/cores/cva6/events.hpp>')
         iss.isa.add_implem_include('<cpu/iss_v2/include/cores/cva6/events_implem.hpp>')
         iss.isa.add_define('CONFIG_GVSOC_CVA6_MUL_STALL', config.mul_stall)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_CSR_STALL', config.csr_stall)
+        if config.irq_delay > 0:
+            iss.isa.add_define('CONFIG_GVSOC_ISS_IRQ_DELAY', config.irq_delay)
+        # An interrupt is taken on an instruction which reached the core, as at commit
+        iss.isa.add_define('CONFIG_GVSOC_ISS_IRQ_AFTER_FETCH', 1)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_CSR_LATENCY', config.csr_latency)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_CSR_FLUSH_STALL', config.csr_flush_stall)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_D_CYCLES', config.fdivsqrt_d_cycles)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_S_CYCLES', config.fdivsqrt_s_cycles)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_EXACT_CYCLES',
@@ -84,9 +92,12 @@ class Cva6Event(IssModule):
 CVA6_LAT_MUL = 64
 CVA6_LAT_DIV = 65
 CVA6_LAT_FDIVSQRT = 66
+CVA6_LAT_CSR = 67
 
 CVA6_MUL = ['mul', 'mulh', 'mulhsu', 'mulhu', 'mulw']
 CVA6_DIV = ['div', 'divu', 'rem', 'remu', 'divw', 'divuw', 'remw', 'remuw']
+# wfi is done by csr_regfile at commit too: it holds the issue like a CSR read
+CVA6_CSR = ['csrrw', 'csrrs', 'csrrc', 'csrrwi', 'csrrsi', 'csrrci', 'wfi']
 
 def cva6_tag_latencies(isa: Isa, config: Cva6V2Config):
     """Tags the instructions of the ISA with their latency code (fpnew groups of pulp-v3)."""
@@ -98,6 +109,8 @@ def cva6_tag_latencies(isa: Isa, config: Cva6V2Config):
             insn.set_latency(CVA6_LAT_MUL)
         elif label in CVA6_DIV:
             insn.set_latency(CVA6_LAT_DIV)
+        elif label in CVA6_CSR:
+            insn.set_latency(CVA6_LAT_CSR)
         elif base in ('fdiv', 'fsqrt'):
             insn.set_latency(CVA6_LAT_FDIVSQRT)
         elif base in ('fadd', 'fsub', 'fmul', 'fmadd', 'fmsub', 'fnmadd', 'fnmsub'):

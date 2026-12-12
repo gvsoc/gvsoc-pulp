@@ -86,6 +86,20 @@ inline void Cva6Events::event_insn_latency_account(iss_insn_t *insn, int latency
         this->unit_cycles = 0;
         return;
     }
+    if (latency == CVA6_LAT_CSR)
+    {
+        // A write: csrrw(i), or a set / clear with a source (the decoder turns the others
+        // into reads). The flushing ones: fflags, frm, fcsr, sstatus, satp, mstatus.
+        iss_opcode_t opcode = insn->opcode;
+        int funct3 = (opcode >> 12) & 7;
+        bool write = (funct3 & 3) == 1 || ((opcode >> 15) & 0x1f) != 0;
+        unsigned int csr = opcode >> 20;
+        bool flush = write && (csr == 0x001 || csr == 0x002 || csr == 0x003 ||
+            csr == 0x100 || csr == 0x180 || csr == 0x300);
+        this->iss.exec.stall_cycles_inc(flush ? CONFIG_GVSOC_CVA6_CSR_FLUSH_STALL :
+            CONFIG_GVSOC_CVA6_CSR_STALL);
+        latency = CONFIG_GVSOC_CVA6_CSR_LATENCY;
+    }
 
     // A result coming later: hold the destination until then
     uint64_t mask = insn->sb_out_reg_mask;

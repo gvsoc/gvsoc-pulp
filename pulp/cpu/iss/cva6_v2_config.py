@@ -56,6 +56,25 @@ class Cva6V2Config(Cva6Config):
         "branch_prediction, which brings the CVA6 events): the multiplier, the serial "
         "divider, fpnew's pipeline registers and its iterative divide / square root."
     ))
+    redirect_penalty: int = cfg_field(default=6, dump=True, desc=(
+        "Cycles before the frontend fetches the target of a redirect it did not predict (a "
+        "trap, an interrupt or an xret, taken at commit on CVA6)."
+    ))
+    irq_delay: int = cfg_field(default=5, dump=True, desc=(
+        "Cycles from an interrupt line rising to the core seeing it in mip and taking it (the "
+        "registers on the way and the taking at commit)."
+    ))
+    csr_stall: int = cfg_field(default=1, dump=True, desc=(
+        "Cycles a CSR instruction holds the issue on top of its own (the access is done at "
+        "commit, csr_buffer.sv)."
+    ))
+    csr_latency: int = cfg_field(default=2, dump=True, desc=(
+        "Cycles more before a dependent instruction can use the value a CSR instruction read."
+    ))
+    csr_flush_stall: int = cfg_field(default=6, dump=True, desc=(
+        "Cycles a write to a CSR whose write flushes the pipeline (fflags, frm, fcsr, "
+        "sstatus, satp, mstatus: csr_regfile.sv) holds the issue, instead of csr_stall."
+    ))
     mul_stall: int = cfg_field(default=1, dump=True, desc=(
         "Cycles a multiply holds the issue on top of its own (its result shares the write-back "
         "port of the next instruction)."

@@ -89,10 +89,10 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
 
     if (pc != this->expected_pc)
     {
-        // Trap, xret, flush or any redirect the frontend did not predict nor was told about:
-        // fetch restarts now
+        // Trap, interrupt, xret or any redirect the frontend did not predict nor was told
+        // about: taken at commit on CVA6, fetch restarts after the flush
         this->redirect = true;
-        this->redirect_cycle = cycles;
+        this->redirect_cycle = cycles + CONFIG_GVSOC_CVA6_REDIRECT_PENALTY;
     }
 
     // Prediction, done when the word is fetched (frontend.sv)

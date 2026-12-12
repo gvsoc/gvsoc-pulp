@@ -24,13 +24,16 @@
 //   overlap it) for lzc(divisor) - lzc(dividend) + 3 cycles, 2 when it ends at once
 //   (serdiv.sv);
 // - CVA6_LAT_FDIVSQRT: the iterative divide / square root holds the issue, for fewer
-//   cycles when its result is exact.
+//   cycles when its result is exact;
+// - CVA6_LAT_CSR: the access is done at commit: a CSR instruction holds the issue, longer
+//   for a write to a CSR whose write flushes the pipeline, and its result comes later.
 class Cva6Events : public Events
 {
 public:
     static constexpr int CVA6_LAT_MUL = 64;
     static constexpr int CVA6_LAT_DIV = 65;
     static constexpr int CVA6_LAT_FDIVSQRT = 66;
+    static constexpr int CVA6_LAT_CSR = 67;
 
     Cva6Events(Iss &iss);
     void reset(bool active);
