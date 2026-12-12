@@ -167,7 +167,10 @@ class Cva6V2(RiscvCommon):
                 cva6_tag_latencies(isa_instance, config)
 
         modules: dict[str, IssModule] = {
-            'exec': ExecInOrder(scoreboard=True),
+            # The scoreboard window, with the frontend model (not calibrated with Ara)
+            'exec': ExecInOrder(scoreboard=True,
+                issue_window=config.issue_window if config.branch_prediction else 0,
+                issue_window_release=config.issue_window_release),
             'regfile': Regfile(scoreboard=True),
             'prefetch': PrefetchSingleLine(),
             # 64-bit data port, so that 8-byte accesses are not split

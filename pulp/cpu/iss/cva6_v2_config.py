@@ -51,6 +51,15 @@ class Cva6V2Config(Cva6Config):
         "Cycles between the dispatch of a mispredicted control flow and the dispatch of the "
         "first instruction on the right path."
     ))
+    issue_window: int = cfg_field(default=8, dump=True, desc=(
+        "Scoreboard entries (NrScoreboardEntries): instructions commit in order, so an "
+        "instruction does not issue this many instructions or more after the oldest one not "
+        "finished (a load waiting for its data), 0 for no limit. With branch_prediction."
+    ))
+    issue_window_release: int = cfg_field(default=3, dump=True, desc=(
+        "Cycles between a load getting its data and its scoreboard entry taking another "
+        "instruction (commit, then issue)."
+    ))
     misaligned_trap: bool = cfg_field(default=True, dump=True, desc=(
         "True if a misaligned load or store traps (load / store address misaligned, the "
         "address in mtval and stval), as on the RTL, which has no hardware support for them; "
