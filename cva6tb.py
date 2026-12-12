@@ -127,10 +127,11 @@ class Soc(st.Component):
             ni_regions=[WtDcacheRegion(base=0, size=0x20000000)],
             # Calibrated against the RTL (tests/calibration/targets/cva6, groups dcache,
             # dmiss, mem, lsu, system): with DRAM_LATENCY, a miss is 35 cycles to its user,
-            # 4 writes in flight take 35 cycles, an atomic 70-85
+            # 4 writes in flight take 35 cycles, an atomic 70-85; a write carries one aligned
+            # chunk of the dirty bytes of its word (Embench statemate)
             refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
             alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=40,
-            lrsc_latency=13))
+            lrsc_latency=13, write_chunks=True))
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(dram_ico.i_INPUT(2), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=True, latency=DRAM_LATENCY), name='dram')
