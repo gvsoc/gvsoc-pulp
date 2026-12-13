@@ -34,17 +34,27 @@ public:
         VS = get_js_config()->get_child_int("vector_size");
         Reuse = get_js_config()->get_child_int("reuse");
         NPE = get_js_config()->get_child_int("npe");
+
         no_stalls = get_js_config()->get_child_int("no_stalls");
         const double stall_probability = get_js_config()->get("stall_probability")->get_double();
         const int seed = get_js_config()->get_child_int("stall_seed");
-        if (!std::isfinite(stall_probability) || stall_probability < 0 || stall_probability > 1 || seed < 0)
+
+        if (!std::isfinite(stall_probability) || stall_probability < 0 || stall_probability > 1 || seed < 0) {
             throw std::invalid_argument("Invalid MXCore memory stall probability/seed");
+        }
+
         if (auto *block = get_js_config()->get("input_block_bytes")) {
             input_block_bytes = block->get_int();
         }
+
         load_grants(get_js_config()->get_child_str("grant_file"));
-        if (!no_stalls && !replay_grants) bank_grant_sampler.emplace(uint32_t(seed), stall_probability);
+
+        if (!no_stalls && !replay_grants) {
+            bank_grant_sampler.emplace(uint32_t(seed), stall_probability);
+        }
+
         auto *entries = get_js_config()->get("jobs");
+
         if (!entries || !entries->get_size()) {
             single_job = configure_job(get_js_config());
             memory.resize(single_job.memory_bytes);
@@ -64,6 +74,7 @@ public:
 
     void reset(bool active) override {
         reset_active = active;
+
         if (active) {
             reset_wall = WallClock::now();
             cancel_control_events();
@@ -76,19 +87,27 @@ public:
             trigger_issue_cycle = trigger_return_cycle = -1;
             compute_raised_cycle = completion_raised_cycle = -1;
             single_job.timing = {};
+
             // An asynchronous target still owns its request until response.
             discard_mmio = mmio_state == MmioState::PENDING;
             if (!discard_mmio) mmio_state = MmioState::IDLE;
+
             // Release pre-reset transactions asynchronously without modifying reloaded data.
-            for (auto &transfer : memory_requests) transfer.cancelled = true;
+            for (auto &transfer : memory_requests) {
+                transfer.cancelled = true;
+            }
+
             std::fill(memory.begin(), memory.end(), 0xa5);
+
             if (dut_reset.is_bound()) dut_reset.sync(true);
             wave_reset.set(1);
         } else {
             // Display the fixed TB clock with rising edges on GVSOC cycle boundaries.
             // This observer never drives the DUT and runs only when its VCD is selected.
-            if (wave_clk.reg_event.get_event_active())
+            if (wave_clk.reg_event.get_event_active()) {
                 wave_clock_event.enqueue(clock.get_period() / 2);
+            }
+
             // rst_gen counts ten edges, then its reset FF releases on the next edge.
             timer.enqueue(ResetCycles + 1);
             watchdog.enqueue(ResetCycles + 1 + TimeoutCycles);
@@ -198,15 +217,19 @@ private:
         job.m = config->get_child_int("m");
         job.k = config->get_child_int("k");
         job.n = config->get_child_int("n");
+
         // A zero M or N field encodes 1024 on the DUT. Use actual dimensions
         // here so memory sizing and the programmed job agree.
-        if (!job.m || job.m > 1024 || (!job.standalone && !job.k) || job.k > 4095 || !job.n || job.n > 1024)
+        if (!job.m || job.m > 1024 || (!job.standalone && !job.k) || job.k > 4095 || !job.n || job.n > 1024) {
             throw std::invalid_argument("MXCore requires M/N in [1,1024] and GEMM K in [1,4095]");
+        }
+
         const unsigned input_bits = config->get_child_int("input_bits");
         const unsigned block_bytes = job.standalone ? mxcore::DefaultInputBlockBytes : input_block_bytes;
         const unsigned input_block_elements = block_bytes * 8 / input_bits;
         const uint32_t input_control = config->get_child_int("input_control");
         const uint32_t output_control = config->get_child_int("output_control");
+
         const unsigned elements_per_dotp = VS * 8 / input_bits;
         const unsigned a_row_tiles = job.m / Reuse;
         const unsigned b_col_tiles = job.n / NPE;
@@ -220,9 +243,11 @@ private:
         const unsigned scale_a_base = job.standalone ? ABase : b_base + job.k * job.n * input_bits / 8;
         const unsigned scale_b_base = job.standalone ? ABase : scale_a_base + job.m * inner_blocks;
         job.result_base = job.standalone ? ABase : scale_b_base + job.n * inner_blocks;
+
         job.result_bits = config->get_child_int("result_bits");
         job.scale_bytes = job.result_bits <= 8 ? job.m * b_col_tiles * output_groups_per_row : 0;
         job.result_bytes = job.m * job.n * job.result_bits / 8;
+
         const unsigned c_input_bytes = job.standalone ? job.m * job.n * job.standalone_input_bits / 8
                                      : job.preload ? job.m * job.n * 4 : 0;
         job.required_input_bytes = job.result_base + c_input_bytes;
@@ -242,6 +267,7 @@ private:
                          Reuse * NPE * (job.standalone ? job.standalone_input_bits : 32),
                          Reuse * NPE * job.result_bits, Reuse * output_groups_per_row * 8,
                          Reuse * compute_chunks};
+
         return job;
     }
 
@@ -249,22 +275,33 @@ private:
         sequence_mode = true;
         jobs.clear();
         std::vector<uint8_t> all_memory;
+
         for (auto *entry : entries->get_elems()) {
             Job job = configure_job(entry);
             const size_t base = (all_memory.size() + 63) & ~size_t(63);
-            if (base + job.memory_bytes > 512 * 1024 * 1024)
+
+            if (base + job.memory_bytes > 512 * 1024 * 1024) {
                 throw std::invalid_argument("Job list exceeds the TB's 512 MiB memory limit");
+            }
+
             memory.assign(job.memory_bytes, 0);
             load_input(job);
             load_golden(job);
             job.trigger = entry->get_child_int("trigger_value");
-            for (unsigned i = 0; i < 7; ++i) job.registers[i] += uint32_t(base);
+
+            for (unsigned i = 0; i < 7; ++i) {
+                job.registers[i] += uint32_t(base);
+            }
+
             job.result_base += base;
             job.scale_base += base;
+
             all_memory.resize(base + memory.size());
             std::copy(memory.begin(), memory.end(), all_memory.begin() + base);
+
             jobs.push_back(std::move(job));
         }
+
         memory = std::move(all_memory);
         submit_index = compute_completions = output_completions = 0;
         full_queue_polls = 0;
@@ -273,20 +310,25 @@ private:
     bool next_memory_token(std::istream &input, std::string &token,
                            unsigned &line, unsigned &token_line, const std::string &path) const {
         token.clear();
+
         for (;;) {
             const int ch = input.peek();
             if (ch == std::char_traits<char>::eof()) return !token.empty();
+
             if (std::isspace(static_cast<unsigned char>(ch))) {
                 input.get();
                 if (ch == '\n') ++line;
                 if (!token.empty()) return true;
                 continue;
             }
+
             if (ch == '/') {
                 input.get();
                 const int kind = input.get();
+
                 if (kind == '/') {
                     int current;
+
                     while ((current = input.get()) != std::char_traits<char>::eof()) {
                         if (current == '\n') {
                             ++line;
@@ -296,23 +338,29 @@ private:
                 } else if (kind == '*') {
                     bool closed = false;
                     int current;
+
                     while ((current = input.get()) != std::char_traits<char>::eof()) {
                         if (current == '\n') ++line;
+
                         if (current == '*' && input.peek() == '/') {
                             input.get();
                             closed = true;
                             break;
                         }
                     }
-                    if (!closed)
+
+                    if (!closed) {
                         throw std::runtime_error("Unterminated comment in hex file " + path);
+                    }
                 } else {
                     throw std::runtime_error("Invalid hex file comment in " + path + " at line " +
                                              std::to_string(line));
                 }
+
                 if (!token.empty()) return true;
                 continue;
             }
+
             if (token.empty()) token_line = line;
             token.push_back(char(input.get()));
         }
@@ -321,51 +369,80 @@ private:
     uint32_t memory_hex_word(const std::string &token, unsigned line, const std::string &path) const {
         uint32_t value = 0;
         bool has_digit = false;
+
         for (unsigned char ch : token) {
             if (ch == '_') continue;
             unsigned digit;
-            if (ch >= '0' && ch <= '9') digit = ch - '0';
-            else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
-            else if (ch >= 'A' && ch <= 'F') digit = ch - 'A' + 10;
-            else throw std::runtime_error("Invalid hex token '" + token + "' in " + path + " at line " +
-                                          std::to_string(line) + "; only known 32-bit words are supported");
-            if (value > 0x0fffffffu)
+
+            if (ch >= '0' && ch <= '9') {
+                digit = ch - '0';
+            } else if (ch >= 'a' && ch <= 'f') {
+                digit = ch - 'a' + 10;
+            } else if (ch >= 'A' && ch <= 'F') {
+                digit = ch - 'A' + 10;
+            } else {
+                throw std::runtime_error("Invalid hex token '" + token + "' in " + path + " at line " +
+                                         std::to_string(line) + "; only known 32-bit words are supported");
+            }
+
+            if (value > 0x0fffffffu) {
                 throw std::runtime_error("Hex word exceeds 32 bits in " + path + " at line " +
                                          std::to_string(line));
+            }
+
             value = (value << 4) | digit;
             has_digit = true;
         }
-        if (!has_digit)
+
+        if (!has_digit) {
             throw std::runtime_error("Missing hex value in " + path + " at line " + std::to_string(line));
+        }
+
         return value;
     }
 
     void load_input(const Job &job) {
         const auto &input_file = job.input_file;
         std::ifstream input(input_file);
-        if (!input) throw std::runtime_error("Cannot open hex memory file: " + input_file);
+
+        if (!input) {
+            throw std::runtime_error("Cannot open hex memory file: " + input_file);
+        }
+
         std::vector<bool> loaded((job.required_input_bytes + 3) / 4, false);
         uint64_t word_address = ABase / 4;
         unsigned line = 1, token_line = 1;
         std::string token;
+
         while (next_memory_token(input, token, line, token_line, input_file)) {
             if (token.front() == '@') {
                 // $readmemh addresses index memory[] words, not individual bytes.
                 word_address = memory_hex_word(token.substr(1), token_line, input_file);
                 continue;
             }
+
             const uint32_t value = memory_hex_word(token, token_line, input_file);
             const uint64_t address = word_address * 4;
-            if (address > memory.size() || 4 > memory.size() - address)
+
+            if (address > memory.size() || 4 > memory.size() - address) {
                 throw std::runtime_error("Hex memory address outside configured TB memory at line " +
                                          std::to_string(token_line));
-            for (unsigned byte = 0; byte < 4; ++byte)
+            }
+
+            for (unsigned byte = 0; byte < 4; ++byte) {
                 memory[address + byte] = uint8_t(value >> (8 * byte));
+            }
+
             if (word_address < loaded.size()) loaded[word_address] = true;
             ++word_address;
         }
-        if (input.bad()) throw std::runtime_error("Cannot read hex memory file: " + input_file);
+
+        if (input.bad()) {
+            throw std::runtime_error("Cannot read hex memory file: " + input_file);
+        }
+
         const auto missing = std::find(loaded.begin(), loaded.end(), false);
+
         if (missing != loaded.end()) {
             std::ostringstream address;
             address << std::hex << std::distance(loaded.begin(), missing);
@@ -377,7 +454,11 @@ private:
         const auto &golden_file = job.golden_file;
         auto &golden_output = job.golden;
         std::ifstream input(golden_file);
-        if (!input) throw std::runtime_error("Cannot open golden result file: " + golden_file);
+
+        if (!input) {
+            throw std::runtime_error("Cannot open golden result file: " + golden_file);
+        }
+
         const size_t expected_bytes = size_t(job.result_bytes) + job.scale_bytes;
         const size_t expected_words = (expected_bytes + 3) / 4;
         golden_output.clear();
@@ -385,21 +466,32 @@ private:
         size_t words = 0;
         unsigned line = 1, token_line = 1;
         std::string token;
+
         while (next_memory_token(input, token, line, token_line, golden_file)) {
-            if (words == expected_words)
-                throw std::runtime_error("Golden result file has extra data: " + golden_file +
-                                         "; expected " + std::to_string(expected_words) + " 32-bit words");
+            if (words == expected_words) {
+                throw std::runtime_error("Golden result file has extra data: " + golden_file + "; expected " +
+                                         std::to_string(expected_words) + " 32-bit words");
+            }
+
             const uint32_t value = memory_hex_word(token, token_line, golden_file);
+
             // PyGolden packs little-endian 32-bit words as [Z][SZ]. Ignore final word padding.
-            for (unsigned byte = 0; byte < 4 && golden_output.size() < expected_bytes; ++byte)
+            for (unsigned byte = 0; byte < 4 && golden_output.size() < expected_bytes; ++byte) {
                 golden_output.push_back(uint8_t(value >> (8 * byte)));
+            }
+
             ++words;
         }
-        if (input.bad()) throw std::runtime_error("Cannot read golden result file: " + golden_file);
-        if (words != expected_words)
-            throw std::runtime_error("Golden result file size mismatch: " + golden_file +
-                                     "; expected " + std::to_string(expected_words) +
-                                     " 32-bit words, got " + std::to_string(words));
+
+        if (input.bad()) {
+            throw std::runtime_error("Cannot read golden result file: " + golden_file);
+        }
+
+        if (words != expected_words) {
+            throw std::runtime_error("Golden result file size mismatch: " + golden_file + "; expected " +
+                                     std::to_string(expected_words) + " 32-bit words, got " +
+                                     std::to_string(words));
+        }
     }
 
     size_t compare_region(const std::vector<uint8_t> &golden_output, const char *name,
@@ -407,9 +499,11 @@ private:
                           size_t count, unsigned bits, unsigned &reported,
                           std::string &first_mismatch) const {
         size_t matched = 0;
+
         for (size_t i = 0; i < count; ++i) {
             const size_t offset = i * bits / 8;
             uint32_t actual = 0, expected = 0;
+
             if (bits == 4) {
                 const unsigned shift = unsigned(i % 2) * 4;
                 actual = (memory[base + offset] >> shift) & 15u;
@@ -420,28 +514,32 @@ private:
                     expected |= uint32_t(golden_output[golden_offset + offset + byte]) << (8 * byte);
                 }
             }
+
             if (actual == expected) {
                 ++matched;
             } else if (reported < 8) {
                 std::ostringstream detail;
-                detail << name << '[' << i << "] @ 0x" << std::hex
-                       << base + offset << ": expected=0x" << std::setfill('0') << std::setw(bits / 4)
-                       << expected << ", actual=0x" << std::setw(bits / 4) << actual;
+                detail << name << '[' << i << "] @ 0x" << std::hex << base + offset << ": expected=0x"
+                       << std::setfill('0') << std::setw(bits / 4) << expected << ", actual=0x"
+                       << std::setw(bits / 4) << actual;
                 if (first_mismatch.empty()) first_mismatch = detail.str();
                 std::cout << "[TB] Mismatch " << detail.str() << '\n';
                 ++reported;
             }
         }
+
         return matched;
     }
 
     void print_accuracy(const char *name, size_t matched, size_t total) const {
         std::ostringstream summary;
         summary << "[TB] " << name << ": ";
-        if (total)
+
+        if (total) {
             summary << std::fixed << std::setprecision(6) << 100.0 * double(matched) / double(total);
-        else
+        } else {
             summary << "N/A";
+        }
         summary << " (" << matched << '/' << total << ')';
         std::cout << summary.str() << '\n';
     }
@@ -465,10 +563,16 @@ private:
     void load_grants(const std::string &path) {
         replay_grants = !path.empty();
         if (!replay_grants) return;
+
         std::ifstream input(path);
-        if (!input) throw std::runtime_error("Cannot open MXCore grant file: " + path);
+
+        if (!input) {
+            throw std::runtime_error("Cannot open MXCore grant file: " + path);
+        }
+
         std::string line;
         unsigned line_number = 0;
+
         while (std::getline(input, line)) {
             ++line_number;
             const auto comment = line.find('#');
@@ -478,31 +582,46 @@ private:
             if (fields.eof()) continue;
             int64_t cycle;
             std::string mask, extra;
-            if (!(fields >> cycle >> mask) || cycle < 0 || (fields >> extra))
+
+            if (!(fields >> cycle >> mask) || cycle < 0 || (fields >> extra)) {
                 throw std::runtime_error("Invalid MXCore grant file line " + std::to_string(line_number));
+            }
+
             std::size_t end;
             const unsigned long grants = std::stoul(mask, &end, 16);
+
             if (end != mask.size() || grants > mxcore::tb::AllBankGrants ||
-                !grant_schedule.emplace(cycle, uint32_t(grants)).second)
+                !grant_schedule.emplace(cycle, uint32_t(grants)).second) {
                 throw std::runtime_error("Invalid/duplicate MXCore grant mask on line " +
                                          std::to_string(line_number));
+            }
         }
-        if (!input.eof()) throw std::runtime_error("Cannot read MXCore grant file: " + path);
+
+        if (!input.eof()) {
+            throw std::runtime_error("Cannot read MXCore grant file: " + path);
+        }
     }
 
     uint32_t bank_grants(int64_t cycle) {
         if (no_stalls) return mxcore::tb::AllBankGrants;
+
         if (replay_grants) {
             const auto entry = grant_schedule.find(cycle);
             return entry == grant_schedule.end() ? mxcore::tb::AllBankGrants : entry->second;
         }
+
         return bank_grant_sampler->sample(cycle);
     }
 
     void peripheral(unsigned address, bool write, uint32_t value = 0) {
-        if (mmio_state != MmioState::IDLE)
+        if (mmio_state != MmioState::IDLE) {
             throw std::logic_error("MXCore testbench already has an outstanding register access");
-        for (unsigned i = 0; i < mmio_data.size(); ++i) mmio_data[i] = value >> (8 * i);
+        }
+
+        for (unsigned i = 0; i < mmio_data.size(); ++i) {
+            mmio_data[i] = value >> (8 * i);
+        }
+
         mmio_request.init();
         mmio_request.set_addr(address);
         mmio_request.set_data(mmio_data.data());
@@ -513,13 +632,16 @@ private:
         mmio_issued_at = clock.get_cycles();
         mmio_state = MmioState::PENDING;
 
-        if (phase == Phase::PROGRAM && register_index == 0)
+        if (phase == Phase::PROGRAM && register_index == 0) {
             submitting_job().timing.config_wall = WallClock::now();
+        }
+
         const auto status = mmio.req(&mmio_request);
-        if (phase == Phase::TRIGGER &&
-            (status == vp::IO_REQ_OK || status == vp::IO_REQ_PENDING)) {
+
+        if (phase == Phase::TRIGGER && (status == vp::IO_REQ_OK || status == vp::IO_REQ_PENDING)) {
             submitting_job().timing.trigger_wall = WallClock::now();
         }
+
         if (status == vp::IO_REQ_OK) {
             handle_mmio_response(&mmio_request);
         } else if (status != vp::IO_REQ_PENDING && status != vp::IO_REQ_DENIED) {
@@ -528,19 +650,24 @@ private:
     }
 
     void handle_mmio_response(vp::IoReq *request) {
-        if (request != &mmio_request || mmio_state != MmioState::PENDING)
+        if (request != &mmio_request || mmio_state != MmioState::PENDING) {
             throw std::logic_error("Unexpected MXCore testbench register response");
+        }
+
         if (discard_mmio) {
             discard_mmio = false;
             mmio_state = MmioState::IDLE;
             if (!reset_active && !timer.is_enqueued()) timer.enqueue(1);
             return;
         }
-        if (request->status != vp::IO_REQ_OK)
+
+        if (request->status != vp::IO_REQ_OK) {
             throw std::runtime_error("MXCore testbench register access failed");
+        }
 
         mmio_state = MmioState::RETURNED;
         const int64_t now = clock.get_cycles();
+
         // Async callbacks may already account for some or all of this latency.
         const int64_t ready_at = std::max(now, mmio_issued_at +
             int64_t(std::max(uint64_t(1), request->get_full_latency())));
@@ -558,71 +685,104 @@ private:
 
     static void mmio_grant(vp::Block *block, vp::IoReq *request) {
         auto &self = *static_cast<MXCoreTestbench *>(block);
+
         if (request != &self.mmio_request || self.mmio_state != MmioState::PENDING) {
             self.fail("Unexpected MXCore testbench register grant");
             return;
         }
+
         if (!self.discard_mmio && self.phase == Phase::TRIGGER) {
             self.submitting_job().timing.trigger_wall = WallClock::now();
         }
+
         // The target retains the request; wait for response without resubmitting.
     }
 
     void finish_peripheral() {
         uint32_t readback = 0;
-        for (unsigned i = 0; i < mmio_data.size(); ++i)
+
+        for (unsigned i = 0; i < mmio_data.size(); ++i) {
             readback |= uint32_t(mmio_data[i]) << (8 * i);
+        }
+
         const bool write = mmio_request.get_is_write();
         mmio_state = MmioState::IDLE;
 
         switch (phase) {
         case Phase::SOFT_CLEAR:
             phase = Phase::ACQUIRE;
-            if (sequence_mode) { timer.enqueue(4); return; }
+
+            if (sequence_mode) {
+                timer.enqueue(4);
+                return;
+            }
             break;
+
         case Phase::ACQUIRE:
             // The RTL polls while status[31] is set; the watchdog bounds retries.
             if (!(readback & (1u << 31))) {
-                if (sequence_mode && readback != uint8_t(submit_index))
-                    throw std::logic_error("ACQUIRE job ID " + std::to_string(readback) + " expected " + std::to_string(uint8_t(submit_index)));
+                if (sequence_mode && readback != uint8_t(submit_index)) {
+                    throw std::logic_error("ACQUIRE job ID " + std::to_string(readback) + " expected " +
+                                           std::to_string(uint8_t(submit_index)));
+                }
+
                 phase = Phase::PROGRAM;
+            } else if (sequence_mode && readback == uint32_t(-1)) {
+                ++full_queue_polls;
             }
-            else if (sequence_mode && readback == uint32_t(-1)) ++full_queue_polls;
             break;
+
         case Phase::PROGRAM:
-            if (++register_index == submitting_job().registers.size()) phase = Phase::TRIGGER;
+            if (++register_index == submitting_job().registers.size()) {
+                phase = Phase::TRIGGER;
+            }
             break;
+
         case Phase::TRIGGER:
-            if (submitting_job().timing.trigger_wall == WallClock::time_point{})
+            if (submitting_job().timing.trigger_wall == WallClock::time_point{}) {
                 throw std::logic_error("MXCore trigger response arrived without acceptance");
+            }
+
             phase = Phase::TRIGGER_RETURN;
             timer.enqueue(1); // PERIPH_WRITE's final termination edge.
             return;
+
         case Phase::VERIFY_FINISHED:
-            if (readback != std::min<size_t>(2, jobs.size())) throw std::logic_error("FINISHED count mismatch");
+            if (readback != std::min<size_t>(2, jobs.size())) {
+                throw std::logic_error("FINISHED count mismatch");
+            }
+
             phase = Phase::VERIFY_STATUS;
             break;
+
         case Phase::VERIFY_STATUS:
-            if (readback != 0) throw std::logic_error("STATUS not free after all jobs");
+            if (readback != 0) {
+                throw std::logic_error("STATUS not free after all jobs");
+            }
+
             phase = Phase::VERIFY_RUNNING;
             break;
+
         case Phase::VERIFY_RUNNING:
-            if (readback != uint8_t(jobs.size())) throw std::logic_error("RUNNING count/wrap mismatch");
+            if (readback != uint8_t(jobs.size())) {
+                throw std::logic_error("RUNNING count/wrap mismatch");
+            }
+
             std::cout << "[JOBS] CSR PASS FINISHED=" << std::min<size_t>(2,jobs.size())
                       << " STATUS=0 RUNNING=" << readback << " full_queue_polls=" << full_queue_polls << '\n';
             phase = Phase::FINISH_CLEAR;
             break;
+
         case Phase::FINISH_CLEAR:
             phase = Phase::FINISH_CLEAR_RETURN;
             timer.enqueue(1);
             return;
+
         default:
             throw std::logic_error("Unexpected completed MXCore register access");
         }
 
-        // PERIPH_WRITE has a hold/termination edge; every next task has a setup edge.
-        // With the registered one-cycle response, issue intervals are 3/2 cycles
-        // after writes/reads, respectively, before adding any target stalls.
+        // Wait 2 cycles after a write, or 1 after a read, before the next access.
         timer.enqueue(write ? 2 : 1);
     }
 
@@ -636,14 +796,19 @@ private:
         auto &self = *static_cast<MXCoreTestbench *>(block);
         try {
             if (self.reset_active) return;
+
             if (self.phase == Phase::RESET) {
-                if (!self.dut_reset.is_bound())
+                if (!self.dut_reset.is_bound()) {
                     throw std::logic_error("MXCore testbench DUT reset is not connected");
+                }
+
                 self.dut_reset.sync(false);
                 self.wave_reset.set(0);
                 auto *entries = self.get_js_config()->get("jobs");
-                if (entries && entries->get_size()) self.load_jobs(entries);
-                else {
+
+                if (entries && entries->get_size()) {
+                    self.load_jobs(entries);
+                } else {
                     self.load_input(self.single_job);
                     self.load_golden(self.single_job);
                 }
@@ -651,11 +816,14 @@ private:
                 self.timer.enqueue(0);
                 return;
             }
+
             if (self.discard_mmio) return;
+
             if (self.mmio_state == MmioState::RETURNED) {
                 self.finish_peripheral();
                 return;
             }
+
             if (self.mmio_state == MmioState::PENDING) return;
 
             switch (self.phase) {
@@ -665,6 +833,7 @@ private:
                           << " VS=" << self.VS << " NPE=" << self.NPE << " REUSE=" << self.Reuse
                           << " input=" << job.input_format << " output=" << job.output_format
                           << " preload=" << job.preload << " standalone=" << job.standalone;
+
                 if (job.standalone) {
                     std::cout << " standalone_input=" << (job.standalone_input_bits == 16 ? "bf16" : "fp32");
                 } else if (self.input_block_bytes != mxcore::DefaultInputBlockBytes) {
@@ -672,57 +841,79 @@ private:
                 }
                 std::cout << " no_stalls=" << self.no_stalls << '\n';
                 self.phase = Phase::SOFT_CLEAR;
+
                 // After wait(rst_n), PERIPH_WRITE waits for its setup edge,
                 // then the slave samples req at the following rising edge.
                 self.timer.enqueue(2);
                 break;
             }
+
             case Phase::SOFT_CLEAR:
                 self.peripheral(0x14, true, 0);
                 break;
+
             case Phase::ACQUIRE:
                 self.peripheral(0x04, false);
                 break;
+
             case Phase::PROGRAM:
                 self.peripheral(0x20 + self.register_index * 4, true,
                                 self.submitting_job().registers[self.register_index]);
                 break;
+
             case Phase::TRIGGER:
                 self.trigger_issue_cycle = self.clock.get_cycles();
                 if (self.watchdog.is_enqueued()) self.watchdog.cancel();
                 self.watchdog.enqueue(TimeoutCycles);
                 if (!self.sequence_mode) self.monitor_event.enqueue(1);
-                if (self.sequence_mode) std::cout << "[JOB " << self.submit_index << "] TRIGGER " << self.trigger_issue_cycle << '\n';
+
+                if (self.sequence_mode) {
+                    std::cout << "[JOB " << self.submit_index << "] TRIGGER " << self.trigger_issue_cycle
+                              << '\n';
+                }
+
                 self.peripheral(0x00, true, self.submitting_job().trigger);
                 break;
+
             case Phase::TRIGGER_RETURN:
                 self.trigger_return_cycle = self.clock.get_cycles();
+
                 if (self.sequence_mode && ++self.submit_index < self.jobs.size()) {
                     self.register_index = 0;
                     self.phase = Phase::ACQUIRE;
+
                     // The RTL TB waits 10 ns (5 cycles) before the next ACQUIRE.
                     self.timer.enqueue(5);
                 } else {
                     self.phase = Phase::WAIT_COMPLETION;
-                    if (self.completion_seen && !self.sequence_mode) self.begin_finish();
+
+                    if (self.completion_seen && !self.sequence_mode) {
+                        self.begin_finish();
+                    }
                 }
                 break;
+
             case Phase::VERIFY_FINISHED:
                 self.peripheral(0x08, false);
                 break;
+
             case Phase::VERIFY_STATUS:
                 self.peripheral(0x0c, false);
                 break;
+
             case Phase::VERIFY_RUNNING:
                 self.peripheral(0x10, false);
                 break;
+
             case Phase::FINISH_CLEAR:
                 self.peripheral(0x14, true, 0);
                 break;
+
             case Phase::FINISH_CLEAR_RETURN:
                 self.phase = Phase::TAIL;
                 self.tail_event.enqueue(TailTimePs);
                 break;
+
             case Phase::RESET:
             case Phase::WAIT_COMPLETION:
             case Phase::TAIL:
@@ -760,19 +951,28 @@ private:
         mxcore::tb::MemoryBeat beat;
         beat.address = request->get_addr();
         auto *transfer = static_cast<mxcore::TcdmRequest *>(request);
+
         // The job-list memory image is byte-addressed. Single-job memory also
         // accepts the RTL word-address convention advertised by the request.
         beat.byte_addressed = self.sequence_mode || transfer->is_byte_addressed();
         const uint64_t size = request->get_size();
-        if (!size || size > Bandwidth || !request->get_data()) return vp::IO_REQ_INVALID;
+
+        if (!size || size > Bandwidth || !request->get_data()) {
+            return vp::IO_REQ_INVALID;
+        }
+
         beat.size = unsigned(size);
         beat.write = request->get_is_write();
-        if (!beat.valid(self.memory.size()))
-            return vp::IO_REQ_INVALID;
-        if (beat.write) std::copy_n(request->get_data(), beat.size, beat.data.begin());
+        if (!beat.valid(self.memory.size())) return vp::IO_REQ_INVALID;
+
+        if (beat.write) {
+            std::copy_n(request->get_data(), beat.size, beat.data.begin());
+        }
+
         self.memory_requests.push_back({request, std::move(beat)});
         transfer->set_withdraw_callback(withdraw_memory_request, &self);
         if (!self.memory_event.is_enqueued()) self.memory_event.enqueue(0);
+
         // Bank acceptance happens in memory_step, after the issuing callback.
         // Retain the original request and later deliver grant, then response.
         return vp::IO_REQ_DENIED;
@@ -782,12 +982,15 @@ private:
         if (!self.memory_requests.empty() && self.last_memory_attempt != now) {
             self.last_memory_attempt = now;
             auto &transfer = self.memory_requests.front();
-            const bool granted = transfer.cancelled || transfer.beat.accept(self.memory, self.bank_grants(now));
+            const bool granted =
+                transfer.cancelled || transfer.beat.accept(self.memory, self.bank_grants(now));
+
             if (granted) {
                 vp::IoReq *request = transfer.request;
                 self.memory_responses.push_back({std::move(transfer), now + 1});
                 self.memory_requests.pop_front();
                 static_cast<mxcore::TcdmRequest *>(request)->set_withdraw_callback(nullptr, nullptr);
+
                 // Grants are ANDed within one cycle, never accumulated across cycles.
                 request->get_resp_port()->grant(request);
             }
@@ -796,14 +999,22 @@ private:
 
     static bool withdraw_memory_request(void *context, vp::IoReq *request, bool after_clock_edge) {
         auto &self = *static_cast<MXCoreTestbench *>(context);
+
         // req remains asserted before a synchronous clear edge. Preserve a
         // same-edge grant (and any partial bank writes) before withdrawing it.
-        if (after_clock_edge) grant_memory_request(self, self.clock.get_cycles());
+        if (after_clock_edge) {
+            grant_memory_request(self, self.clock.get_cycles());
+        }
+
         const auto found = std::find_if(self.memory_requests.begin(), self.memory_requests.end(),
                                        [request](const MemoryRequest &transfer) {
                                            return transfer.request == request;
                                        });
-        if (found == self.memory_requests.end()) return false; // Already accepted.
+
+        if (found == self.memory_requests.end()) {
+            return false; // Already accepted.
+        }
+
         self.memory_requests.erase(found);
         return true;
     }
@@ -816,48 +1027,79 @@ private:
             auto response = std::move(self.memory_responses.front());
             self.memory_responses.pop_front();
             auto &transfer = response.transfer;
-            if (!transfer.beat.write)
+
+            if (!transfer.beat.write) {
                 std::copy_n(transfer.beat.data.begin(), transfer.beat.size, transfer.request->get_data());
+            }
+
             transfer.request->status = vp::IO_REQ_OK;
             transfer.request->get_resp_port()->resp(transfer.request);
         }
 
         grant_memory_request(self, now);
-        if (!self.memory_requests.empty() || !self.memory_responses.empty()) self.memory_event.enqueue(1);
+
+        if (!self.memory_requests.empty() || !self.memory_responses.empty()) {
+            self.memory_event.enqueue(1);
+        }
     }
 
     void save_output(const Job &job, const std::filesystem::path &path) const {
-        if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
+        if (path.has_parent_path()) {
+            std::filesystem::create_directories(path.parent_path());
+        }
+
         std::ofstream output(path);
-        if (!output) throw std::runtime_error("Cannot create testbench output file: " + path.string());
+
+        if (!output) {
+            throw std::runtime_error("Cannot create testbench output file: " + path.string());
+        }
+
         output << std::hex << std::setfill('0');
+
         // The golden format packs Z followed by SZ into little-endian words.
         const size_t total_bytes = size_t(job.result_bytes) + job.scale_bytes;
+
         for (size_t offset = 0; offset < total_bytes; offset += 4) {
             uint32_t word = 0;
+
             for (unsigned byte = 0; byte < 4 && offset + byte < total_bytes; ++byte) {
                 const size_t index = offset + byte;
-                const size_t address = index < job.result_bytes ? job.result_base + index :
-                    job.scale_base + index - job.result_bytes;
+                const size_t address = index < job.result_bytes ? job.result_base + index
+                                                                : job.scale_base + index - job.result_bytes;
                 word |= uint32_t(memory[address]) << (8 * byte);
             }
+
             output << std::setw(8) << word << '\n';
         }
+
         output.close();
-        if (!output) throw std::runtime_error("Cannot write testbench output file: " + path.string());
+
+        if (!output) {
+            throw std::runtime_error("Cannot write testbench output file: " + path.string());
+        }
+
         std::cout << "[TB] OUTPUT file=" << path.string() << '\n';
     }
 
     static void compute_completed(vp::Block *block, bool value) {
         auto &self = *static_cast<MXCoreTestbench *>(block);
         self.compute_level = value;
-        if (!value || self.reset_active || self.phase == Phase::RESET || self.phase == Phase::DONE) return;
+
+        if (!value || self.reset_active || self.phase == Phase::RESET || self.phase == Phase::DONE) {
+            return;
+        }
+
         if (self.trigger_issue_cycle < 0) {
             self.fail("MXCore compute event arrived before the testbench trigger");
             return;
         }
+
         if (self.sequence_mode) {
-            if (self.compute_completions >= self.jobs.size()) { self.fail("Duplicate compute event"); return; }
+            if (self.compute_completions >= self.jobs.size()) {
+                self.fail("Duplicate compute event");
+                return;
+            }
+
             const size_t index = self.compute_completions++;
             self.jobs[index].timing.compute_wall = WallClock::now();
             std::cout << "[JOB " << index << "] COMPUTE " << self.clock.get_cycles() << '\n';
@@ -870,29 +1112,46 @@ private:
     static void completed(vp::Block *block, bool value) {
         auto &self = *static_cast<MXCoreTestbench *>(block);
         self.completion_level = value;
-        if (!value || self.reset_active || self.phase == Phase::RESET || self.phase == Phase::DONE) return;
+
+        if (!value || self.reset_active || self.phase == Phase::RESET || self.phase == Phase::DONE) {
+            return;
+        }
+
         if (self.trigger_issue_cycle < 0) {
             self.fail("MXCore output event arrived before the testbench trigger");
             return;
         }
+
         if (self.sequence_mode) {
             try {
-                if (self.output_completions >= self.jobs.size()) throw std::logic_error("Duplicate output event");
+                if (self.output_completions >= self.jobs.size()) {
+                    throw std::logic_error("Duplicate output event");
+                }
+
                 const size_t index = self.output_completions;
                 auto &job = self.jobs[index];
-                if (job.timing.compute_wall == WallClock::time_point{})
+
+                if (job.timing.compute_wall == WallClock::time_point{}) {
                     throw std::logic_error("Output before its compute event");
+                }
+
                 job.timing.output_wall = WallClock::now();
                 std::cout << "[JOB " << index << "] OUTPUT " << self.clock.get_cycles() << '\n';
                 std::filesystem::path path(self.output_file);
                 path.replace_filename(path.stem().string() + "_job" + std::to_string(index) + ".txt");
                 self.save_output(job, path);
-                if (!self.check_output(job)) throw std::logic_error("Job output differs from golden");
+
+                if (!self.check_output(job)) {
+                    throw std::logic_error("Job output differs from golden");
+                }
+
                 if (++self.output_completions == self.jobs.size()) {
                     self.phase = Phase::VERIFY_FINISHED;
                     self.timer.enqueue(3);
                 }
-            } catch (const std::exception &error) { self.fail(error.what()); }
+            } catch (const std::exception &error) {
+                self.fail(error.what());
+            }
         } else if (self.completion_raised_cycle < 0) {
             self.completion_raised_cycle = self.clock.get_cycles();
             self.single_job.timing.output_wall = WallClock::now();
@@ -904,15 +1163,19 @@ private:
         if (self.reset_active || self.phase == Phase::DONE) return;
         try {
             const int64_t now = self.clock.get_cycles();
+
             // Sample each event on the next edge, before that edge's DUT updates.
             // Assertion timestamps keep callback ordering from losing a pulse.
             if (!self.compute_seen && self.compute_raised_cycle >= 0 && now > self.compute_raised_cycle) {
                 self.compute_seen = true;
             }
-            if (!self.completion_seen && self.completion_raised_cycle >= 0 && now > self.completion_raised_cycle) {
+
+            if (!self.completion_seen && self.completion_raised_cycle >= 0 &&
+                now > self.completion_raised_cycle) {
                 self.completion_seen = true;
                 if (self.phase == Phase::WAIT_COMPLETION) self.begin_finish();
             }
+
             if (!self.completion_seen) self.monitor_event.enqueue(1);
         } catch (const std::exception &error) {
             self.fail(error.what());
@@ -920,8 +1183,10 @@ private:
     }
 
     void begin_finish() {
-        if (!compute_seen || trigger_return_cycle < 0)
+        if (!compute_seen || trigger_return_cycle < 0) {
             throw std::logic_error("MXCore output completed without compute/trigger completion");
+        }
+
         if (watchdog.is_enqueued()) watchdog.cancel();
         watchdog.enqueue(TimeoutCycles);
         phase = Phase::FINISH_CLEAR;
@@ -932,8 +1197,10 @@ private:
         auto &self = *static_cast<MXCoreTestbench *>(block);
         if (self.reset_active || self.phase != Phase::TAIL) return;
         try {
-            if (self.compute_level || self.completion_level)
+            if (self.compute_level || self.completion_level) {
                 throw std::logic_error("MXCore completion events remain asserted after final soft clear");
+            }
+
             self.finish_run();
         } catch (const std::exception &error) {
             self.fail(error.what());
@@ -961,9 +1228,12 @@ private:
         cancel_control_events();
         phase = Phase::DONE;
         bool passed = true;
+
         if (sequence_mode) {
-            if (compute_completions != jobs.size() || output_completions != jobs.size())
+            if (compute_completions != jobs.size() || output_completions != jobs.size()) {
                 throw std::logic_error("Lost job completion event");
+            }
+
             std::cout << "[JOBS] PASS " << jobs.size() << " jobs\n";
         } else {
             save_output(single_job, output_file);
