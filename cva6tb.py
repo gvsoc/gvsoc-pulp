@@ -66,9 +66,11 @@ SPM_SIZE = 0x100000
 
 # Latency of the data accesses, from the D$ to the memory and back, at the testbench's
 # default MemDelay 10 (each AXI channel of the DRAM delayer takes 12 cycles). The SPM is
-# directly on the crossbar, the peripherals behind the regbus bridge.
+# directly on the crossbar, with nothing more than the path every access takes (the atomics
+# to it, 48 cycles shorter than to the DRAM, two accesses each), the peripherals behind the
+# regbus bridge.
 DRAM_LATENCY = 24
-SPM_LATENCY = 2
+SPM_LATENCY = 0
 PERIPH_LATENCY = 2
 # The I$ (cva6_icache): size, and the cycles a refill adds on top of the memory latency
 ICACHE_SIZE = 16384
@@ -128,10 +130,14 @@ class Soc(st.Component):
             # Calibrated against the RTL (tests/calibration/targets/cva6, groups dcache,
             # dmiss, mem, lsu, system): with DRAM_LATENCY, a miss is 35 cycles to its user,
             # 4 writes in flight take 35 cycles, an atomic 70-85; a write carries one aligned
-            # chunk of the dirty bytes of its word (Embench statemate)
+            # chunk of the dirty bytes of its word (Embench statemate). An atomic goes through
+            # the atomics filter in front of the memory: an AMO reads then writes the word,
+            # two accesses (amo_accesses), an lr or an sc one; it answers an sc without a
+            # reservation itself (sc_fail_latency).
             refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
-            alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=40,
-            lrsc_latency=13, write_chunks=True, ni_write_latency=6))
+            alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=17,
+            amo_accesses=2, lrsc_latency=13, sc_fail_latency=14, write_chunks=True,
+            ni_write_latency=6))
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(dram_ico.i_INPUT(2), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=True, latency=DRAM_LATENCY), name='dram')
