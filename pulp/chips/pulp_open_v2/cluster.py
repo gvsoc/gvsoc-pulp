@@ -250,11 +250,12 @@ class PulpOpenV2Cluster(Component):
         # Each core is an AXI ID (its index), and with the iDMA cluster
         # (pulp_cluster 634af87) the cluster to SoC port is behind an
         # axi_id_remap with a single ID slot (MaxUniqId = 1): the access of
-        # another core than those in flight in its direction waits for them,
-        # and holds the ones behind it in per2axi.
+        # another core than those in flight in its direction waits for them
+        # there, and holds the ones behind it. per2axi presents it as soon as
+        # the previous one is taken: soc_ico makes it wait, each core being an
+        # ID of its own on its input (single_id_initiators).
         per2axi = Fifo(self, 'per2axi', config=FifoConfig(depth=nb_pe, latency=1,
-                       resp_latency=1, max_outstanding=nb_pe,
-                       one_initiator_in_flight=is_idma))
+                       resp_latency=1, max_outstanding=nb_pe))
         # Off-cluster interconnect (RTL cluster_bus axi_xbar): a beat-streaming
         # router. The DMA ext port streams its beats directly; the single-req
         # masters (per2axi, icache refills) get an adapter inserted by the
@@ -270,12 +271,23 @@ class PulpOpenV2Cluster(Component):
         # ports in turn: per2axi (input 0), the instruction refills (inputs 2
         # and 4, the two L1.5 banks merged into one AXI port by the icache, so
         # they share a turn, one refill per turn) and the iDMA (inputs 1 and
-        # 3) (arb_groups).
+        # 3) (arb_groups), with the rr_arb_tree of the mux (arb_fair_tree):
+        # the pointer a grant moves to the next port among those requesting,
+        # or, for a request kept while blocked, among those requesting when
+        # it was elected, so that the refills elected alone go two in a row.
+        # Each core behind per2axi is an ID of its own (single_id_initiators).
         soc_ico    = Router(self, 'soc_ico', config=RouterConfig(
             kind=KIND_BEAT, width=config.ext_axi_width,
-            max_pending_bursts_per_input=8,
+            # The crossbar demux of each slave port counts the transactions of
+            # an ID on a counter of idx_width(MaxMstTrans = 8) = 3 bits, full
+            # at 7 (axi_demux_id_counters): 7 reads and 7 writes in flight
+            # per ID, with the iDMA cluster
+            max_pending_bursts_per_input=7 if is_idma else 8,
             max_input_pending_size=0, combinational=True,
-            single_id_outputs=is_idma, arb_groups='0,2,1,2,1' if is_idma else ''))
+            single_id_outputs=is_idma, arb_groups='0,2,1,2,1' if is_idma else '',
+            ar_handshake='0,1,0,0,0' if is_idma else '',
+            single_id_initiators='1,0,0,0,0' if is_idma else '',
+            arb_fair_tree=is_idma))
         # SoC to cluster AXI slave, behind the SoC to cluster axi_cdc: the
         # cluster AXI crossbar, a beat router as soc_ico, whose outputs get
         # the axi2mem / axi2per adapters inserted by the framework
@@ -296,7 +308,18 @@ class PulpOpenV2Cluster(Component):
         # As the RTL (icache_hier_top of pulp_cluster, iCacheNumBanks 2): 512 B
         # L0 per core, a shared 4 KB L1.5 in 2 banks interleaved on the line
         # address (bit 4 of the 16-byte lines), each with 4 refills in flight
-        # (RefillTracker_4), and refills going to a free way first. Each bank
+        # (RefillTracker_4). With the iDMA cluster the banks are 2 caches of
+        # 2 KB behind the interleaver (icache_intc and a share_icache per
+        # bank), each with its own controller pipeline, refill table, LFSR
+        # and refill port; otherwise one cache of 4 KB with a refill table
+        # per bank. A refill goes to a free way first, else to the way of the
+        # LFSR. The RTL L1.5
+        # (share_icache_controller) does not look for a free way: it always
+        # takes the LFSR's. The model still does, as the L0
+        # (pri_icache_controller): with the LFSR alone, the shapes whose code
+        # just fits the L1.5 keep evicting their own lines in the model, which
+        # the RTL does not on its waveforms (the result depends on the phase
+        # of the LFSR since reset). Each bank
         # is an AXI master of its own, its refills with an ID of their own on
         # the RTL waveforms (inputs 2 and 4 of soc_ico, the axi_mux merging
         # them being the election of soc_ico). A line refilled from L2
