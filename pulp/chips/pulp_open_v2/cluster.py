@@ -154,7 +154,11 @@ class PulpOpenV2Cluster(Component):
         # load-use delay (scoreboard_waw_after_writeback). A core gets 32 bits
         # per fetch (INSTR_RDATA_WIDTH = 32), so after a jump a 32-bit
         # instruction at a halfword address waits one more cycle for its
-        # second word (fetch_width, fetch_split_jump_stall). The FPU works on
+        # second word (fetch_width, fetch_split_jump_stall). Its 4-word
+        # prefetch FIFO fetches up to 12 bytes past the word being decoded, one
+        # word per cycle, so compressed code asks for the next line 5
+        # instructions before it needs it and an L0 miss served by the L1.5 is
+        # hidden (fetch_ahead_bytes). The FPU works on
         # the integer registers (PULP_ZFINX: a single register file, zfinx).
         core_class = Ri5kyNn if config.pulpnn else Ri5ky
         pes = [
@@ -162,7 +166,7 @@ class PulpOpenV2Cluster(Component):
                 isa=config.isa, hart_id=i, fetch_enable=False,
                 lsu_hold_on_async=True, lsu_elw_resume_cycles=2,
                 scoreboard_waw_after_writeback=True,
-                fetch_split_jump_stall=True, fetch_width=4,
+                fetch_split_jump_stall=True, fetch_width=4, fetch_ahead_bytes=12,
                 nb_fpu=config.nb_fpu, fp32_latency=config.fp32_latency,
                 zfinx=True))
             for i in range(nb_pe)
@@ -291,13 +295,18 @@ class PulpOpenV2Cluster(Component):
         # (RefillTracker_4), and refills going to a free way first. Each bank
         # is an AXI master of its own, its refills with an ID of their own on
         # the RTL waveforms (inputs 2 and 4 of soc_ico, the axi_mux merging
-        # them being the election of soc_ico). The PRIVATE_ICACHE define of
-        # the RTL only changes a debug message.
+        # them being the election of soc_ico). A line refilled from L2
+        # reaches the core 3 cycles after its last beat (the L1.5 deserializes
+        # and writes it, the L0 writes it and answers). The 2 cycles the RTL
+        # icache takes before sending a refill are not modeled: the core
+        # model asks for the line 2 cycles after the core does (its fetch
+        # stage). The PRIVATE_ICACHE define of the RTL only changes a debug
+        # message.
         icache = ClusterIcache(self, 'icache', config=ClusterIcacheConfig(
             nb_cores=nb_pe, line_size=ICACHE_LINE, l0_size=512, l0_ways=4, l1_size=4096,
             l1_ways=4, l1_max_refills=4, l1_nb_banks=2 if is_idma else 1,
             l1_refill_banks=1 if is_idma else 2,
-            l1_bank_pipeline=is_idma,
+            l1_bank_pipeline=is_idma, l1_refill_resp_latency=3 if is_idma else 0,
             refill_free_way_first=True))
 
         pe_icos = [Router(self, f'pe{i}_ico', config=rtr_cfg()) for i in range(nb_pe)]

@@ -53,6 +53,9 @@ class ClusterIcacheConfig(Config):
         "True if each L1.5 refill bank is a pipeline taking one request per cycle, "
         "stopped by its misses and refills (cache_v4 bank_pipeline, the hardware bank "
         "controller); False: the L1.5 serves any number of requests per cycle"))
+    l1_refill_resp_latency: int = cfg_field(default=0, desc=(
+        "With l1_max_refills > 1, cycles from the last beat of an L1.5 refill to the "
+        "line reaching the core (cache_v4 refill_resp_latency)"))
     refill_free_way_first: bool = cfg_field(default=False, desc=(
         "True if a refill fills a free way of the set first (the hardware), False if it "
         "always evicts a pseudo-random way"))
@@ -105,6 +108,7 @@ class ClusterIcache(Component):
                 refill_latency=config.refill_latency, enabled=config.enabled,
                 max_refills=config.l1_max_refills, refill_banks=config.l1_refill_banks,
                 bank_pipeline=config.l1_bank_pipeline,
+                refill_resp_latency=config.l1_refill_resp_latency,
                 refill_free_way_first=config.refill_free_way_first))]
         else:
             # One cache per L1.5 bank, each holding the lines of its bank: its
@@ -115,6 +119,7 @@ class ClusterIcache(Component):
                 refill_latency=config.refill_latency, enabled=config.enabled,
                 max_refills=config.l1_max_refills,
                 bank_pipeline=config.l1_bank_pipeline,
+                refill_resp_latency=config.l1_refill_resp_latency,
                 refill_free_way_first=config.refill_free_way_first))
                 for i in range(nb_banks)]
 
