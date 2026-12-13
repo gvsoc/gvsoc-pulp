@@ -29,7 +29,7 @@ def int_to_binary(num, bits):
         binary = bin(num)[2:]  # Convert to binary and remove the '0b' prefix
     else:
         binary = bin(num & (2**bits - 1))[2:]  # Compute two's complement
-    
+
     return binary.zfill(bits)  # Pad the binary number with leading zeros
 
 def highlight_bits(binary_string, start, end):
@@ -48,19 +48,19 @@ def highlight_bits(binary_string, start, end):
         raise ValueError("Invalid start or end index for the given binary string.")
     elif end >= len(binary_string):
         end = len(binary_string) - 1
-    
+
     # ANSI escape codes for red text
     red_start = "\033[91m"
     red_end = "\033[0m"
-    
+
     # Splitting the binary string into three parts: before, within, and after the range
     before = binary_string[:start]
     within = binary_string[start:end + 1]  # end + 1 because the range is inclusive
     after = binary_string[end + 1:]
-    
+
     # Concatenate the parts, with the middle part highlighted in red
     highlighted_string = before + red_start + within + red_end + after
-    
+
     return highlighted_string
 
 def format_fp9_cvfpu(fp9):
@@ -189,7 +189,7 @@ def high_precision_to_fp32(high_precision_value, mantissa_bits=23, prec=384):
         return struct.unpack('>f', b'\x7f\x80\x00\x00')[0] if sign == 0 else struct.unpack('>f', b'\xff\x80\x00\x00')[0]
     elif mp.isnan(high_precision_value):
         return struct.unpack('>f', b'\x7f\xc0\x00\x00')[0] if sign == 0 else struct.unpack('>f', b'\xff\xc0\x00\x00')[0]
-    
+
     # Extract mantissa and exponent from mpmath high precision float
     mantissa, exponent = mp.frexp(high_precision_value)  # frexp returns mantissa and exponent such that value = mantissa * 2**exponent
     mantissa *= 2  # Normalize mantissa to be in the range [1, 2)
@@ -197,7 +197,7 @@ def high_precision_to_fp32(high_precision_value, mantissa_bits=23, prec=384):
 
     print_conditional(f"E: {int_to_binary(exponent, 8)}")
     print_conditional(f"M: {int_to_binary(int(mantissa * (1 << prec)), prec)}")
-    
+
     subnormal = False
     # Handle subnormal numbers
     if exponent < -126:
@@ -209,10 +209,10 @@ def high_precision_to_fp32(high_precision_value, mantissa_bits=23, prec=384):
     else:
         # Convert exponent to FP32 bias format
         fp32_exponent = exponent + 127
-    
+
     # Extract the FP32 mantissa with mantissa_bits bits precision
     mantissa_int = int(mantissa * (1 << mantissa_bits))  # Shift to get mantissa_bits bits of precision
-    
+
     # Apply Round to Nearest, Even (RNE)
     round_bit = (mantissa * (1 << mantissa_bits)) % 1  # Check if there's a fractional part
     if round_bit > 0.5 or (round_bit == 0.5 and mantissa_int % 2 != 0):
@@ -229,10 +229,10 @@ def high_precision_to_fp32(high_precision_value, mantissa_bits=23, prec=384):
     if fp32_exponent >= 255:
         # Overflow, return infinity
         return struct.unpack('>f', b'\x7f\x80\x00\x00')[0] if sign == 0 else struct.unpack('>f', b'\xff\x80\x00\x00')[0]
-        
+
     # Assemble the final FP32 binary representation
     fp32_bin = (sign << 31) | (fp32_exponent << 23) | ((mantissa_int & ((1 << mantissa_bits) - 1)) << (23-mantissa_bits))
-    
+
     # Convert the binary representation to a 32-bit float
     return struct.unpack('>f', struct.pack('>I', fp32_bin))[0]
 
@@ -315,7 +315,7 @@ def process_csv_for_merged_inputs(csv_file, data_type, vector_size):
             inc = vector_size
 
         # For other data types, we can process each row independently
-        for row in reader:            
+        for row in reader:
             # Extract a_vec and b_vec
             a_vec = row[:inc]
             b_vec = row[inc:2 * inc]

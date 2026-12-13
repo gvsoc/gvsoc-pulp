@@ -16,12 +16,12 @@ class Scale:
 
         self.exponent = self.nonbiased_exponent + self.bias
         self.binary = bin(self.exponent)[2:].zfill(self.exponent_bits)
-        
+
         # Convert to float value
         self.value = self.nonbiased_exponent
         if self.value == self.bias + 1:
             self.value = float("nan")
-        
+
     def __repr__(self):
         return (f"Scale(value={self.value:.8f}, "
                 f"exponent={self.exponent} (binary={self.binary})")
@@ -34,9 +34,9 @@ class Scale:
 
         if seed is not None:
             random.seed(seed)
-        
+
         nonbiased_exponent = random.randint(range[0], range[1])
-        
+
         return cls(nonbiased_exponent)
 
     @classmethod
@@ -44,8 +44,7 @@ class Scale:
         """
         Use a precomputed value.
         """
-        
-        nonbiased_exponent = int(value)
-        
-        return cls(nonbiased_exponent)
 
+        nonbiased_exponent = int(value)
+
+        return cls(nonbiased_exponent)

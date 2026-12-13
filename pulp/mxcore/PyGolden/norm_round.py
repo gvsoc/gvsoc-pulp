@@ -26,10 +26,10 @@ def leading_zero_counter(binary_string):
 def extract_round_mantissa(binary_string, mantissa_width=23):
     """
     Extracts the mantissa_width-bit mantissa from a binary string using Round to Nearest, Even (RNE).
-    
+
     Args:
         binary_string (str): The binary string to extract the mantissa from.
-        
+
     Returns:
         str: The mantissa_width-bit mantissa after rounding.
     """
@@ -41,7 +41,7 @@ def extract_round_mantissa(binary_string, mantissa_width=23):
 
     # Extract the first mantissa_width bits
     mantissa = binary_string[:mantissa_width]
-    
+
     # Get the round bit ((mantissa_width+1)th bit) and sticky bits (bits after the (mantissa_width+1)th)
     round_bit = int(binary_string[mantissa_width]) if len(binary_string) > mantissa_width else 0
     sticky_bits = int(binary_string[(mantissa_width+1):], 2) if len(binary_string) > (mantissa_width+1) else 0
@@ -50,12 +50,12 @@ def extract_round_mantissa(binary_string, mantissa_width=23):
     if round_bit == 1 and (sticky_bits > 0 or int(mantissa[-1]) == 1):
         # Convert mantissa to integer, add 1
         mantissa_int = int(mantissa, 2) + 1
-        
+
         # Check for overflow (if mantissa is now (mantissa_width+1) bits long)
         if mantissa_int >= (1 << mantissa_width):
             # Mantissa overflow: set mantissa to 0 and signal to increment the exponent
             return '0' * mantissa_width, 1
-        
+
         # Convert back to binary
         mantissa = f"{mantissa_int:0{mantissa_width}b}"
 
@@ -82,7 +82,7 @@ def fixed_to_FP32(FIXED_ACCUMULATOR_WIDTH, fp_format, sum_94b, rounding_bits, sc
     else:
         binary_sum_rounding = binary_sum + rounding_bits
 
-    
+
     sum = int(binary_sum, 2)
     sum_rounding = int(binary_sum_rounding, 2)
 

@@ -394,7 +394,7 @@ MXCore::MXCore(vp::ComponentConf &config)
     this->tcdm_itf.set_resp_meth(&MXCore::tcdm_response);
     this->tcdm_itf.set_grant_meth(&MXCore::tcdm_grant);
     this->traces.new_trace("trace", &this->trace);
-    
+
     this->req_slots.resize(NB_TCDM_CHANNELS * STREAM_FIFO_DEPTH);
     for (unsigned i = 0; i < this->req_slots.size(); ++i) {
         this->init_req_slot(i);
@@ -649,7 +649,7 @@ vp::IoReqStatus MXCore::req(vp::Block *__this, vp::IoReq *req) {
     const auto now = _this->clock.get_cycles();
     const bool clocked = _this->job_registers_clocked_at == now;
     const bool regfile_clear = clear_at(_this->regfile_clear_windows, now);
-    
+
     uint32_t value = 0;
     if (req->get_is_write()) {
         for (unsigned i = 0; i < size; ++i) {
@@ -741,7 +741,7 @@ vp::IoReqStatus MXCore::req(vp::Block *__this, vp::IoReq *req) {
 
 int32_t MXCore::acquire() {
     if (this->job_state == -2) {
-        return -2; 
+        return -2;
     }
     if ((this->job_registers_clocked_at == this->clock.get_cycles() ?
          this->pending_contexts_before_edge : this->pending_contexts) == 2) {
@@ -1893,7 +1893,7 @@ void MXCore::process_compute(bool clearing) {
     if (preload_fire && this->repack_streams) flexible_preload = this->repack_streams_inputs[STREAM_C].peek(this->npe * 4);
     const uint8_t *preload_data = !preload_fire ? nullptr : this->repack_streams ? flexible_preload.data() :
         this->req_slots[c_responses.front()].buf;
-    
+
     std::vector<bool> ready(this->pipe_regs);
     for (int i = int(this->pipe_regs) - 1; i >= 0; --i) {
         ready[i] =
@@ -1909,22 +1909,22 @@ void MXCore::process_compute(bool clearing) {
     const bool engine_ready = this->compute_count < this->expected_bundles && feedback_ready &&
                               (!this->preload || !this->preload_wait) &&
                               (this->pipe_regs ? ready[0] : write_ready);
-    
+
     bool all_valid = !this->streamers_cleared;
     for (unsigned i = 0; i < NB_INPUT_STREAMS; ++i) {
         all_valid &= this->input_valid(i);
     }
-    
+
     bool                  retire_valid = false;
     std::vector<uint32_t> retired_bits;
     uint8_t               retired_status = 0;
-    
+
     if (this->pipe_regs && this->dotp_result_valid.back() && write_ready) {
         retire_valid = true;
         retired_bits = std::move(this->dotp_result_buffer.back());
         retired_status = this->dotp_result_status.back();
     }
-    
+
     if (drain) {
         // Read old RAM contents before either write port updates this edge.
         this->push_result_row(this->partial_sum_buffer[result_row], this->partial_sum_owner[result_row]);
@@ -1933,7 +1933,7 @@ void MXCore::process_compute(bool clearing) {
     bool                  compute_valid = false;
     std::vector<uint32_t> computed_bits;
     uint8_t               computed_status = 0;
-    
+
     if (engine_ready && all_valid) {
         // RTL vector_a/scale_a/vector_b/scale_b advance together on in_fire.
         std::array<Bytes, NB_INPUT_STREAMS> operands;
@@ -1967,7 +1967,7 @@ void MXCore::process_compute(bool clearing) {
                                              1, this->vs, this->vs, this->npe, this->reuse, this->dotp);
         }
     }
-    
+
     if (this->pipe_regs) {
         for (int i = int(this->pipe_regs) - 1; i >= 0; --i) {
             if (ready[i]) {
@@ -1987,7 +1987,7 @@ void MXCore::process_compute(bool clearing) {
         retired_bits = std::move(computed_bits);
         retired_status = computed_status;
     }
-    
+
     const bool tile_end = retire_valid && this->out_count + 1 == this->iter_count;
     const auto tile_counts = this->compute_config_before_edge[1];
     const uint32_t total_tiles = this->repack_streams ? this->a_row_tiles * this->b_col_tiles :
@@ -2051,12 +2051,12 @@ bool MXCore::next_iteration(bool count_in, bool count_out) {
             this->repack_streams ? this->in_count + 1 : uint16_t(this->in_count + 1);
         ++this->compute_count;
     }
-    
+
     if (count_out) {
         this->out_count = this->out_count + 1 == this->iter_count ? 0 :
             this->repack_streams ? this->out_count + 1 : uint16_t(this->out_count + 1);
     }
-    
+
     return this->compute_count == this->expected_bundles;
 }
 
@@ -2104,7 +2104,7 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
     // Observe that physical response before clear discards its FIFO state.
     _this->trace_responses();
     const bool clearing = _this->clock_soft_clear();
-    
+
     if (_this->event_pending || _this->sw_evt) {
         _this->clear_events();
     }
@@ -2152,7 +2152,7 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
         _this->check_state();
         if (!_this->startup_overlap) return;
     }
-    
+
     if (_this->reg_fsm_state.get() == IDLE || _this->streamers_cleared) {
         // A clear leaves sources and sinks idle; keeping busy asserted must
         // neither restart their old transfers nor manufacture a done pulse.
@@ -2171,38 +2171,38 @@ void MXCore::fsm_update(vp::Block *__this, vp::ClockEvent *) {
         _this->check_completion();
         return;
     }
-    
+
     for (unsigned i = 0; i < NB_INPUT_STREAMS; ++i) {
         _this->input_push_ready[i] = _this->input_can_push(i);
     }
     _this->preload_push_ready = _this->repack_streams ? _this->repack_streams_inputs[STREAM_C].ready(_this->bandwidth) : _this->standalone
                                    ? _this->standalone_can_push()
                                    : _this->preload_can_push();
-    
+
     const bool final = !_this->output_jobs.empty() && _this->output_jobs.front().generated >= _this->output_jobs.front().rows;
     const bool z = !_this->stream_done(STREAM_Z) && _this->output_valid(0, final);
     const bool sz = !_this->stream_done(STREAM_SZ) && _this->output_valid(1, final);
-    
+
     // Standalone selects the quantizer input without running i_engine.
     if (_this->standalone) {
         _this->process_standalone();
     } else {
         _this->process_compute();
     }
-    
+
     _this->enqueue_read_requests();
     _this->enqueue_preload_request();
     _this->enqueue_write_request(z, sz);
     const int slot_id = _this->arbitrate_request();
-    
+
     if (slot_id >= 0) {
         _this->issue_request(slot_id);
     }
-    
+
     _this->process_responses();
     _this->fsm_updated_at = _this->clock.get_cycles();
     _this->check_completion();
-    
+
     if (_this->reg_fsm_state.get() != IDLE) {
         _this->check_state();
     }
@@ -2235,7 +2235,7 @@ uint32_t MXCore::next_addr(unsigned stream) {
     const uint32_t count = this->stream_issued[stream] + 1;
     const bool     more = count < this->stream_total[stream];
     uint32_t       addr = 0;
-    
+
     switch (stream) {
     case STREAM_A: {
         addr = this->iter_a_addr;
@@ -2251,10 +2251,10 @@ uint32_t MXCore::next_addr(unsigned stream) {
         }
         break;
     }
-    
+
     case STREAM_B:
         addr = this->iter_b_addr;
-        
+
         if (more) {
             this->iter_b_addr = count % (this->b_matrix_bytes / this->bandwidth) == 0
                                     ? this->b_addr
@@ -2346,12 +2346,12 @@ void MXCore::init_input_buffers() {
     this->input_scale_repeat.fill(0);
     this->input_block.fill(0);
     this->input_pop_pending.fill(false);
-    
+
     for (unsigned stream : {STREAM_A, STREAM_SA}) {
         const unsigned lanes = std::max(1u, this->input_width[stream] / this->bandwidth);
         this->get_input_buffer(stream).assign(lanes, {});
     }
-    
+
     this->scale_b_short =
         uint64_t(this->npe) * this->inner_blocks * this->b_col_tiles < this->bandwidth;
     this->b_buffer.configure(this->bandwidth, this->input_width[STREAM_B], this->reuse, 1);
@@ -2437,7 +2437,7 @@ Bytes MXCore::input_peek(unsigned stream) const {
         const unsigned index = reuse > beat ? row % beat : block * reuse + row;
         return Bytes{fifo[0].front().at(index)};
     }
-    
+
     if (output < beat) {
         const auto &front = fifo[0].front();
         result.assign(front.begin() + slice * output, front.begin() + (slice + 1) * output);
@@ -2446,7 +2446,7 @@ Bytes MXCore::input_peek(unsigned stream) const {
             result.insert(result.end(), q.front().begin(), q.front().end());
         }
     }
-    
+
     return result;
 }
 
@@ -2498,14 +2498,14 @@ void MXCore::input_pop(unsigned stream) {
         }
         return;
     }
-    
+
     if (output < beat) {
         if (++slice != beat / output) {
             return;
         }
         slice = 0;
     }
-    
+
     for (auto &q : fifo) {
         q.pop_front();
     }
@@ -2519,7 +2519,7 @@ void MXCore::init_output_buffers() {
     this->result_buffer.clear();
     this->result_scale_buffer.clear();
     this->output_row_bytes = {this->npe * this->result_bits / 8, (this->npe + 31) / 32};
-    
+
     for (unsigned output = 0; output < NB_OUTPUT_STREAMS; ++output) {
         this->output_lanes[output] = std::max(1u, this->bandwidth / this->output_row_bytes[output]);
     }
@@ -2580,7 +2580,7 @@ unsigned MXCore::output_peek(unsigned output, uint8_t *data) const {
         std::memcpy(data, rows.front().data() + slice * beat, beat);
         return beat;
     }
-    
+
     const uint64_t remaining = this->output_jobs.front().rows * row_bytes -
                                uint64_t(this->output_jobs.front().issued[output]) * beat;
     const unsigned count = row_bytes >= beat ? 1 :
@@ -2604,7 +2604,7 @@ void MXCore::output_pop(unsigned output) {
         }
         slice = 0;
     }
-    
+
     const uint64_t remaining = this->output_jobs.front().rows * row_bytes -
                                uint64_t(this->output_jobs.front().issued[output]) * beat;
     const unsigned count = row_bytes >= beat ? 1 :
@@ -2635,23 +2635,23 @@ static MxcoreFp32Result round_fp32(const MXDotp::Result &r, const MXDotp::Parame
         return {(r.special_raw & 2) ? 0x7f800000u | ((r.special_raw & 1u) << 31) : 0x7fc00000u,
                 uint8_t((r.special_raw & 4) ? FpStatus::NV : 0)};
     }
-    
+
     if (r.result_is_accumulator) {
         return {r.d_bits, uint8_t(r.sum_product_is_zero ? 0 : FpStatus::NX)};
     }
-    
+
     using U = unsigned __int128;
     constexpr unsigned precision = MXDotp::DotpFp32PrecisionBits;
     const unsigned     width = p.extended_sum_width;
     const U            mask = (U(1) << width) - 1;
-    
+
     // i_twos_compl
     const bool sign = r.sum_product_accumulator_extended < 0;
     U          magnitude = U(r.sum_product_accumulator_extended) & mask;
     if (sign) {
         magnitude = ((~magnitude) + !r.accumulator_sticky) & mask;
     }
-    
+
     // i_norm_lzc
     unsigned leading = 0;
     if (magnitude) {
@@ -2659,7 +2659,7 @@ static MxcoreFp32Result round_fp32(const MXDotp::Result &r, const MXDotp::Parame
             ++leading;
         }
     }
-    
+
     // i_norm_finalize
     const int      tentative = r.exponent_major - int(leading);
     const bool     normal = tentative > 0 && magnitude;
@@ -2667,7 +2667,7 @@ static MxcoreFp32Result round_fp32(const MXDotp::Result &r, const MXDotp::Parame
     const U        window = shift >= width ? 0 : (magnitude << shift) & mask;
     const unsigned tail = width - precision;
     const uint32_t mantissa = uint32_t(window >> tail);
-    
+
     // i_rounder
     const bool overflow = normal && tentative >= 255;
     uint32_t   absolute = overflow ? 0x7f7fffffu : (normal ? unsigned(tentative) << 23 : 0) | (mantissa >> 1);
@@ -2676,7 +2676,7 @@ static MxcoreFp32Result round_fp32(const MXDotp::Result &r, const MXDotp::Parame
     const bool inexact = guard || sticky;
     absolute += guard && (sticky || (absolute & 1));
     const bool overflow_after = (absolute >> 23) == 255;
-    
+
     return {(uint32_t(sign) << 31) | absolute,
             uint8_t((inexact || overflow_after ? FpStatus::NX : 0) |
                     (overflow || overflow_after ? FpStatus::OF : 0) |
@@ -2708,7 +2708,7 @@ uint8_t matmul_fp8e4m3(uint32_t *z, const uint32_t *d, const fp8e4m3 *a, const f
         throw std::invalid_argument(
             "FP8 matmul requires rows <= Reuse, matching VS and K divisible by VS");
     }
-    
+
     uint8_t status = 0;
     for (unsigned row = 0; row < m_size; ++row) {
         for (unsigned col = 0; col < npe; ++col) {
@@ -2740,7 +2740,7 @@ uint8_t matmul_fp8e5m2(uint32_t *z, const uint32_t *d, const fp8e5m2 *a, const f
         throw std::invalid_argument(
             "FP8 matmul requires rows <= Reuse, matching VS and K divisible by VS");
     }
-    
+
     uint8_t status = 0;
     for (unsigned row = 0; row < m_size; ++row) {
         for (unsigned col = 0; col < npe; ++col) {

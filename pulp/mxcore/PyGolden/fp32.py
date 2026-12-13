@@ -14,7 +14,7 @@ class FP32:
         self.bias = 2 ** (8 - 1) - 1
         self.sign, self.exponent, self.mantissa, self.significand = self.split_fp32(self.binary)
         self.nonbiased_exponent = self.exponent - self.bias
-    
+
     @staticmethod
     def float_to_binary(value):
         """
@@ -28,7 +28,7 @@ class FP32:
         """
         [d] = struct.unpack(">L", struct.pack(">f", value))
         return f"{d:032b}"
-    
+
     @staticmethod
     def split_fp32(binary):
         """
@@ -57,7 +57,7 @@ class FP32:
         else: # Normalized number
             significand = int('1' + binary[9:], 2)
         return sign, exponent, mantissa, significand
-    
+
     @staticmethod
     def binary_to_float(binary):
         """
@@ -72,7 +72,7 @@ class FP32:
         int_rep = int(binary, 2)
         packed = struct.pack('>I', int_rep)
         return struct.unpack('>f', packed)[0]
-    
+
     def __repr__(self):
         binary_exponent = f"{self.exponent:08b}"
         binary_significand = f"{self.significand:024b}"
@@ -113,4 +113,3 @@ class FP32:
             # This is done by generating a random 32-bit integer and converting it to a float
             random_float = struct.unpack('!f', struct.pack('!I', random.randint(0, 0xFFFFFFFF)))[0]
         return cls(random_float)
-    

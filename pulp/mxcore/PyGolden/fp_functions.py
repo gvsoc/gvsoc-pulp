@@ -36,7 +36,7 @@ def multiply_fp9(constants, fp9_a, fp9_b):
 
         # Shift the result to the integer position
         significand_result = significand_mul << ANCHOR
-        
+
         # Highlight the result in binary
         highlighted = int_to_binary(significand_result, (INT_SOP_WIDTH + ANCHOR))
         print_conditional(f"Significand result in binary: {highlighted}, in decimal: {significand_result}")
@@ -44,7 +44,7 @@ def multiply_fp9(constants, fp9_a, fp9_b):
         # Extract sign, exponent, and significand
         sign_a, nonbiased_exponent_a, significand_a = fp9_a.sign, fp9_a.nonbiased_exponent, fp9_a.significand
         sign_b, nonbiased_exponent_b, significand_b = fp9_b.sign, fp9_b.nonbiased_exponent, fp9_b.significand
-        
+
         # Calculate the resulting sign
         sign_result = sign_a ^ sign_b
 
@@ -52,11 +52,11 @@ def multiply_fp9(constants, fp9_a, fp9_b):
         significand_mul = significand_a * significand_b
         if sign_result == 1:
             significand_mul = -significand_mul
-        
+
         # Adjust the resulting exponent (excess-31 notation)
         # Note: subnormal exponent is zero but real value is 1 (-14)
         exponent_e31_sum = nonbiased_exponent_a + nonbiased_exponent_b
-        
+
         # Right shift the significand by anchor point - exponent
         # sum of four 9-bit numbers can be at most 11 bits, for 69 bits output we need to shift by 69 - 11 = 58
         # 58-30=28 plus inherit 6 fractional bits from the multiplication -> point moves to 28+6=34
@@ -85,7 +85,7 @@ def multiply_fp9_vectors(constants, fp9_vector_a, fp9_vector_b):
     """
     if len(fp9_vector_a) != len(fp9_vector_b):
         raise ValueError("Vectors must have the same length")
-    
+
     return [multiply_fp9(constants, fp9_a, fp9_b) for fp9_a, fp9_b in zip(fp9_vector_a, fp9_vector_b)]
 
 def sum_fp9_fp32(constants, fp_format, fp32, fp9_significand_result, fp9_scale_a, fp9_scale_b):
@@ -117,7 +117,7 @@ def sum_fp9_fp32(constants, fp_format, fp32, fp9_significand_result, fp9_scale_a
     # Check if the FP32 value is negative
     fp32_significand_result = -fp32.significand if fp32.sign == 1 else fp32.significand
 
-    # SoP doesn't change the accumulator    
+    # SoP doesn't change the accumulator
     if shift_fp32_acc > MAX_SHIFT:
         final_result = fp32
         print_conditional(f"Accumulator exceeds max shift with shift of {shift_fp32_acc}")
@@ -138,7 +138,7 @@ def sum_fp9_fp32(constants, fp_format, fp32, fp9_significand_result, fp9_scale_a
             rounding_bits = fp32_significand_result & ((1 << -shift_fp32_acc) - 1)
             bin_rounding_bits = int_to_binary(rounding_bits, -shift_fp32_acc)
             shifted_significant_result = fp32_significand_result >> -shift_fp32_acc
-    
+
             print_conditional(f"Unshifted FP32 significand result:\n{int_to_binary(fp32_significand_result, FIXED_ACCUMULATOR_WIDTH)}")
             print_conditional(f"Rounding bits: {bin_rounding_bits}")
 
@@ -161,7 +161,7 @@ def sum_fp9_fp32(constants, fp_format, fp32, fp9_significand_result, fp9_scale_a
         else:
             integer_bits = sum_significant >> scaled_anchor
             fractional_bits = sum_significant & ((1 << scaled_anchor) - 1)
-            
+
             print_conditional(f"Integer {FIXED_ACCUMULATOR_WIDTH-scaled_anchor} bits of the result in binary:\n{int_to_binary(integer_bits, FIXED_ACCUMULATOR_WIDTH-scaled_anchor)}, decimal: {integer_bits}")
             print_conditional(f"Fractional {scaled_anchor} bits of the result in binary:\n{int_to_binary(fractional_bits, scaled_anchor)}, decimal: {fractional_bits / 2**scaled_anchor}")
             print_conditional(f"Result in binary:\n{int_to_binary(sum_significant, FIXED_ACCUMULATOR_WIDTH)}")
@@ -209,9 +209,9 @@ def sum_fp9_sop_fp32(constants, fp9_vector_a, fp9_vector_b, fp32, scale_a, scale
     # Compute high precision result using mpmath
     actual_result = compute_mp_result([a.value for a in fp9_vector_a], [b.value for b in fp9_vector_b], scale_a.value + scale_b.value, fp32.value)
     actual_result_fp32 = high_precision_to_fp32(actual_result, fp_format.mantissa_bits)
-    
+
     print_conditional(f"Actual Result (mp): {actual_result}")
-    
+
     # Check for special cases
     is_special, final_result = check_special_cases([a.value for a in fp9_vector_a], [b.value for b in fp9_vector_b], scale_a.value, scale_b.value, fp32.value, acc_data_type)
     if is_special == False:
@@ -223,7 +223,7 @@ def sum_fp9_sop_fp32(constants, fp9_vector_a, fp9_vector_b, fp32, scale_a, scale
         print_conditional(f"Scale b: {scale_b}")
         print_conditional(f"FPAccumulator(s): {fp32}")
 
-        # Compute using the datapath  
+        # Compute using the datapath
         products_fp9_vectors = multiply_fp9_vectors(constants, fp9_vector_a, fp9_vector_b)
         sum_fp9_vectors = sum(products_fp9_vectors)
 
@@ -261,7 +261,7 @@ def sum_fp9_sop_fp32(constants, fp9_vector_a, fp9_vector_b, fp32, scale_a, scale
 
     if EXPORT:
         export_test_vectors(fp9_vector_a, fp9_vector_b, scale_a, scale_b, fp32, final_result, sum_fp9_vectors, shift_fp32_acc, shifted_significant_result, sum_significant, normalized, exponent, data_type=data_type, acc_data_type=acc_data_type, csv_file=csv_file)
-    
+
     return final_result
 
 def export_test_vectors(fp9_vector_a, fp9_vector_b, scale_a, scale_b, fp32, result, sum_fp9_vectors, shift_fp32_acc, shifted_significant_result, sum_significant, normalized, exponent, data_type="FP8", acc_data_type="FP32", csv_file=None):
@@ -297,7 +297,7 @@ def export_test_vectors(fp9_vector_a, fp9_vector_b, scale_a, scale_b, fp32, resu
 
     # extend normalized to 94 bits
     normalized = normalized + '0'*(94-len(normalized))
-    
+
     print(f"Exporting test vectors to {csv_file}...")
     with open(csv_file, mode='a', newline='') as file:
         writer = csv.writer(file)
@@ -305,7 +305,7 @@ def export_test_vectors(fp9_vector_a, fp9_vector_b, scale_a, scale_b, fp32, resu
         row = []
         row.extend(vector_a)
         row.extend(vector_b)
-        
+
         # Add the remaining static elements
         row.extend([
             scale_a.binary,
@@ -319,6 +319,6 @@ def export_test_vectors(fp9_vector_a, fp9_vector_b, scale_a, scale_b, fp32, resu
             normalized,
             exponent
         ])
-        
+
         # Write the row to the CSV file
         writer.writerow(row)

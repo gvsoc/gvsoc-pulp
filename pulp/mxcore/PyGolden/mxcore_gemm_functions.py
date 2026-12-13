@@ -124,7 +124,7 @@ def mxcore_gemm(fp9_matrix_a, fp9_matrix_b, scale_matrix_a, scale_matrix_b, hard
                 for j in range(len(accumulator[0])):
                     if col_start + j >= ndim:
                         break
-                    result_matrix[row_start+i][col_start+j] = accumulator[i][j] 
+                    result_matrix[row_start+i][col_start+j] = accumulator[i][j]
 
     final_result = result_matrix
 

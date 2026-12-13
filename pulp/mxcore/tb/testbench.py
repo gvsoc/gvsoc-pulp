@@ -29,7 +29,7 @@ class Testbench(gvsoc.systree.Component):
         golden_file = (Path(golden_file).expanduser().resolve() if golden_file
                        else Path(__file__).resolve().parent.parent / 'testdata' / 'golden' / golden_name)
         input_format = TargetParameter(self, name='input', value='fp8',
-                                       description='MXCore input format').get_value()    
+                                       description='MXCore input format').get_value()
         output_format = TargetParameter(self, name='output', value='fp8',
                                         description='MXCore output format').get_value()
         preload = TargetParameter(self, name='preload', value=1,
@@ -46,7 +46,7 @@ class Testbench(gvsoc.systree.Component):
                                      description='Reproducible GVSOC bank-stall seed').get_value()
         grant_file = TargetParameter(self, name='grant_file', value='',
                                      description='Optional replay: decimal clock cycle, hex 16-bit grant mask; missing cycles grant all').get_value()
-        
+
         if preload not in (0, 1):
             raise ValueError('MXCore preload must be 0 or 1')
         if standalone not in (0, 1):
@@ -59,11 +59,11 @@ class Testbench(gvsoc.systree.Component):
             raise ValueError('MXCore stall_probability must be in [0,1]')
         if isinstance(stall_seed, bool) or not isinstance(stall_seed, int) or not 0 <= stall_seed <= 0x7fffffff:
             raise ValueError('MXCore stall_seed must be an integer in [0,2147483647]')
-        
+
         output_file = TargetParameter(self, name='output_file',
                                       value=str(Path(__file__).resolve().parent / 'output_tb/benchmark_input/output.txt'),
                                       description='MXCore output as 32-bit hex words').get_value()
-        
+
         self.add_properties(self.get_format_config(input_format, output_format))
         self.add_properties(dict(input_file=memory_file, input_format=input_format,
                                  output_format=output_format, output_file=output_file,
@@ -126,7 +126,7 @@ class Testbench(gvsoc.systree.Component):
 
         if output_format not in outputs:
             raise ValueError(f'MXCore unsupported output format: {output_format}')
-        
+
         input_control, input_bits = inputs.get(input_format, (15 << 9, 8))
         output_control, result_bits = outputs[output_format]
 

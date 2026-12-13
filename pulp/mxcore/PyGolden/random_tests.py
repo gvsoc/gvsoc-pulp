@@ -96,7 +96,7 @@ def run_tests_with_seeds(seeds, data_type="FP8", acc_data_type="FP32", vector_si
     with open(output_file, 'w') as f:
         # Write the function name at the top
         f.write("Function: run_tests_with_seeds with {} seeds\n\n".format(len(seeds)))
-        
+
         # Redirect stdout to the file
         with contextlib.redirect_stdout(f):
             for idx, seed in enumerate(seeds, start=1):  # start=1 to make the index start from 1
@@ -105,13 +105,13 @@ def run_tests_with_seeds(seeds, data_type="FP8", acc_data_type="FP32", vector_si
 
                 try:
                     test_sum_fp9_sop_fp32_with_random_values(data_type=data_type, acc_data_type=acc_data_type,
-                                                             vector_size=vector_size, seed=seed, 
+                                                             vector_size=vector_size, seed=seed,
                                                              allow_fp9_special_values=allow_fp9_special_values,
                                                              set_max_fp9=set_max_fp9, set_min_fp9=set_min_fp9,
                                                              scale_range=fp9_scale_range,
-                                                             is_fp32_subnormal=is_fp32_subnormal, 
-                                                             force_fp32=force_fp32, 
-                                                             exponent_range_fp32=exponent_range_fp32, 
+                                                             is_fp32_subnormal=is_fp32_subnormal,
+                                                             force_fp32=force_fp32,
+                                                             exponent_range_fp32=exponent_range_fp32,
                                                              force_output_zero=force_output_zero,
                                                              csv_file=csv_file)
                 except Exception as e:
@@ -121,7 +121,7 @@ def run_tests_with_seeds(seeds, data_type="FP8", acc_data_type="FP32", vector_si
                     print("\n" + "="*50 + "\n")  # Separator between test outputs
 
             print(f"Number of errors: {n_errors}")
-    
+
     return n_errors
 
 def test_gemm_fp9_sop_fp32_with_random_values(data_type="FP8", acc_data_type="FP32", rows=4, cols=4, inner_dim=32, block_size=32, vector_size=4, seed=None, allow_fp9_special_values=False, set_max_fp9=False, set_min_fp9=False, scale_range=[-127, 128], is_fp32_subnormal=False, force_fp32=False, exponent_range_fp32=[-127, 128], force_output_zero=False, csv_file=None, use_external_data=False):
@@ -157,19 +157,19 @@ def test_gemm_fp9_sop_fp32_with_random_values(data_type="FP8", acc_data_type="FP
         if data_type == "INT8":
             print(f"scaling int8")
             scale_matrix_a = [[Scale.use_external_value(value=ms_data["Sa"][row * (inner_dim//block_size) + in_dim] - 6)
-                        for in_dim in range(inner_dim // block_size)] 
+                        for in_dim in range(inner_dim // block_size)]
                         for row in range(rows)]
-            scale_matrix_b = [[Scale.use_external_value(value = ms_data["Sb"][col*(inner_dim//block_size)+in_dim] - 6) 
+            scale_matrix_b = [[Scale.use_external_value(value = ms_data["Sb"][col*(inner_dim//block_size)+in_dim] - 6)
                         for in_dim in range(inner_dim // block_size)]
                         for col in range(cols)]
         else:
             scale_matrix_a = [[Scale.use_external_value(value=ms_data["Sa"][row * (inner_dim//block_size) + in_dim])
-                        for in_dim in range(inner_dim // block_size)] 
+                        for in_dim in range(inner_dim // block_size)]
                         for row in range(rows)]
-            scale_matrix_b = [[Scale.use_external_value(value = ms_data["Sb"][col*(inner_dim//block_size)+in_dim]) 
+            scale_matrix_b = [[Scale.use_external_value(value = ms_data["Sb"][col*(inner_dim//block_size)+in_dim])
                         for in_dim in range(inner_dim // block_size)]
                         for col in range(cols)]
-        scale_matrix = [] 
+        scale_matrix = []
         scale_matrix = [[[[scale_matrix_a[i][k], scale_matrix_b[j][k]]
                         for j in range(cols)]
                         for k in range(inner_dim // block_size)]
@@ -183,8 +183,8 @@ def test_gemm_fp9_sop_fp32_with_random_values(data_type="FP8", acc_data_type="FP
         b_matrix = [[FP9.generate_random(data_type=data_type, allow_special_values=allow_fp9_special_values, set_max=set_max_fp9, set_min=set_min_fp9) for _ in range(cols)] for _ in range(inner_dim)]
 
         # Generate random scale matrix with two scales for a and b per element
-        scale_matrix_a = [[Scale.generate_random(range=scale_range) 
-                    for _ in range(inner_dim // block_size)] 
+        scale_matrix_a = [[Scale.generate_random(range=scale_range)
+                    for _ in range(inner_dim // block_size)]
                     for _ in range(rows)]
         scale_matrix_b = [[Scale.generate_random(range=scale_range)
                     for _ in range(inner_dim // block_size)]
@@ -262,7 +262,7 @@ def test_gemm_fp9_sop_fp32_with_random_values(data_type="FP8", acc_data_type="FP
         block_size=block_size,
         rows=rows,
         cols=cols,
-        inner_dim=inner_dim, 
+        inner_dim=inner_dim,
         use_external_data = use_external_data,
         ms_mx_gemm_output=ms_mx_gemm_output,
         res_mantissa_bits=FPFormats[acc_data_type].mantissa_bits,
@@ -276,12 +276,12 @@ import numpy as np
 def compare_with_inf_nan(expected, computed, rtol=1e-5):
     """
     Compare two matrices element-wise using relative error, handling NaN and inf values.
-    
+
     Args:
         expected (np.ndarray): Ground truth matrix.
         computed (np.ndarray): Computed matrix.
         rtol (float): Relative tolerance for comparison.
-    
+
     Returns:
         bool: True if matrices are element-wise equal within relative tolerance.
     """
@@ -289,22 +289,22 @@ def compare_with_inf_nan(expected, computed, rtol=1e-5):
     if expected.shape != computed.shape:
         print("Shape mismatch")
         return False
-    
+
     OutputCorrect = True
 
     # Element-wise comparison
     for i in range(expected.shape[0]):
         for j in range(expected.shape[1]):
             e, c = expected[i, j], computed[i, j]
-            
+
             # Handle NaN
             if np.isnan(e) and np.isnan(c):
                 continue  # Both are NaN, considered equal
-            
+
             # Handle inf
             elif np.isinf(e) and np.isinf(c) and np.sign(e) == np.sign(c):
                 continue  # Both are inf with the same sign
-            
+
             # Handle relative error
             elif not np.isclose(c, e, rtol=rtol):
                 rel_error = abs(c - e) / (abs(e) + 1e-12)  # Avoid division by zero
@@ -317,7 +317,7 @@ def verify_matmul(a_matrix, b_matrix, scale_matrix_a, scale_matrix_b, accumulato
     # Convert a_matrix and b_matrix to NumPy arrays
     a_np = np.array([[fp9.value for fp9 in row] for row in a_matrix], dtype=np.float32)
     b_np = np.array([[fp9.value for fp9 in row] for row in b_matrix], dtype=np.float32)
-    
+
     # Perform matrix multiplication using NumPy
     expected_result = np.zeros((rows, cols), dtype=np.float32)
     if use_external_data:
@@ -330,11 +330,11 @@ def verify_matmul(a_matrix, b_matrix, scale_matrix_a, scale_matrix_b, accumulato
                 inc = next(increments)
                 k_block = k_start // block_size
                 scale = scale_matrix_a[i][k_block].value + scale_matrix_b[j][k_block].value
-                
+
                 # Extract vector_size chunks for dot product
                 a_vector = a_np[i, k_start:k_start + inc]
                 b_vector = b_np[k_start:k_start + inc, j]
-                
+
                 # Update k_start for the next iteration
                 k_start += inc
 
@@ -380,7 +380,7 @@ def run_gemm_with_seeds(seeds, data_type="FP8", acc_data_type="FP32", rows=4, co
     with open(output_file, 'w') as f:
         # Write the function name at the top
         f.write("Function: run_gemm_with_seeds with {} seeds\n\n".format(len(seeds)))
-        
+
         # Redirect stdout to the file
         with contextlib.redirect_stdout(f):
             for idx, seed in enumerate(seeds, start=1):  # start=1 to make the index start from 1
@@ -390,13 +390,13 @@ def run_gemm_with_seeds(seeds, data_type="FP8", acc_data_type="FP32", rows=4, co
                 try:
                     test_gemm_fp9_sop_fp32_with_random_values(data_type=data_type, acc_data_type=acc_data_type,
                                                              rows=rows, cols=cols, inner_dim=inner_dim, block_size=block_size,
-                                                             vector_size=vector_size, seed=seed, 
+                                                             vector_size=vector_size, seed=seed,
                                                              allow_fp9_special_values=allow_fp9_special_values,
                                                              set_max_fp9=set_max_fp9, set_min_fp9=set_min_fp9,
                                                              scale_range=fp9_scale_range,
-                                                             is_fp32_subnormal=is_fp32_subnormal, 
-                                                             force_fp32=force_fp32, 
-                                                             exponent_range_fp32=exponent_range_fp32, 
+                                                             is_fp32_subnormal=is_fp32_subnormal,
+                                                             force_fp32=force_fp32,
+                                                             exponent_range_fp32=exponent_range_fp32,
                                                              force_output_zero=force_output_zero,
                                                              csv_file=csv_file,
                                                              use_external_data=use_external_data)
@@ -412,5 +412,5 @@ def run_gemm_with_seeds(seeds, data_type="FP8", acc_data_type="FP32", rows=4, co
                 process_csv_for_merged_inputs(csv_file=csv_file, data_type=data_type, vector_size=vector_size)
 
             print(f"Number of errors: {n_errors}")
-    
+
     return n_errors

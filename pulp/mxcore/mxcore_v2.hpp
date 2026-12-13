@@ -290,7 +290,7 @@ class MXCore : public vp::Component {
     vp::Event wave_result_fire;
     vp::Register<uint32_t> wave_preload_wait, wave_preload_count;
     vp::Event wave_events;
-    
+
     uint32_t wave_event_bits = 0;
     uint32_t tcdm_block_total = 0; // Planned memory transfers for this job.
     uint32_t fsm_counter = 0;      // Transfers submitted to the TCDM port.
@@ -375,7 +375,7 @@ class MXCore : public vp::Component {
     bool slave_triggered = false, slave_working = false;
     int64_t source_enqueue_at = 0, sink_enqueue_at = 0;
     int64_t running_context_update_at = -1;
-    
+
     std::array<uint32_t, NB_IO_REGS> &reg_file();
     unsigned                         m_size = 0;
     unsigned                         n_size = 0;

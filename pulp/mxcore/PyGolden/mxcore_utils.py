@@ -129,7 +129,7 @@ def fp32_to_mxfp8(fp32_binary: str) -> str:
         return "0" + "11111" + "01"            # NaN (canonical qNaN)
     if exp_in == 0xFF and mant_in == 0:
         return f"{sign:1b}" + "11110" + "11"   # Inf → max finite (saturate)
-    
+
     # Unbiased exponent
     unbiased_exp = exp_in - FP32_BIAS
     full_mant = (1 << 23) | mant_in  # 1 + 23 bits = 24 bits

@@ -66,11 +66,11 @@ class MXCore(gvsoc.systree.Component):
                           num_pipe_regs=num_pipe_regs, tcdm_bank_width=tcdm_bank_width,
                           tcdm_bank_number=tcdm_bank_number, num_cores=num_cores,
                           input_block_bytes=input_block_bytes)
-        
+
         for key, value in properties.items():
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f'MXCore {key} must be an integer')
-            
+
         for key, low, high in [('vector_size', 2, 1024), ('npe', 2, 1024),
                                ('reuse', 2, 1024), ('input_block_bytes', 2, 1024),
                                ('tcdm_bank_width', 1, 512),
@@ -78,15 +78,15 @@ class MXCore(gvsoc.systree.Component):
             value = properties[key]
             if not low <= value <= high or value & (value-1):
                 raise ValueError(f'MXCore {key} must be a power of two in [{low},{high}]')
-        
+
         bandwidth = tcdm_bank_width * tcdm_bank_number
-        
+
         if not 4 <= bandwidth <= 512:
             raise ValueError('MXCore TCDM bandwidth must be in [4,512] bytes')
-        
+
         if num_pipe_regs != 4:
             raise ValueError('MXCore num_pipe_regs must be 4 to match fpnew_mxdotp_multi_opt')
-        
+
         if not 1 <= num_cores <= 16:
             raise ValueError('MXCore num_cores must be in [1,16]')
 
@@ -97,7 +97,7 @@ class MXCore(gvsoc.systree.Component):
         if not 0 <= preload_threshold <= reuse:
             raise ValueError('MXCore preload_threshold must be in [0,reuse]')
         properties['preload_threshold'] = preload_threshold
-        
+
         self.add_properties(properties)
 
     def i_INPUT(self) -> gvsoc.systree.SlaveItf:

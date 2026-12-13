@@ -17,7 +17,7 @@ class FP9:
         self.binary = binary
 
         self.is_integer = False
-        
+
         if data_type == "FP8": #e5m2
             self.exponent_bits = 5
         elif data_type == "FP8ALT": #e4m3
@@ -63,10 +63,10 @@ class FP9:
             self.max_value = 2 ** self.exponent_max * (2 - 2 ** -(self.precision_bits-2)) # no inf but nan
         else:
             self.max_value = 2 ** self.exponent_max * (2 - 2 ** -(self.precision_bits-1))
-        
+
         # Split the binary representation
         self.sign, self.exponent, self.nonbiased_exponent, self.mantissa, self.significand = self.split_fp9()
-        
+
         # Convert to value
         if data_type == "INT8":
             self.value = int(self.binary, 2) - (1 << 8) if self.binary[0] == '1' else int(self.binary, 2)
@@ -80,7 +80,7 @@ class FP9:
         Returns:
             tuple: The sign, exponent, nonbiased exponent, mantissa, and significand bits.
         """
-        sign = int(self.binary[0], 2)  
+        sign = int(self.binary[0], 2)
         exponent = int(self.binary[1:6], 2)
         mantissa = int(self.binary[6:], 2)
 
@@ -90,7 +90,7 @@ class FP9:
         else:
             nonbiased_exponent = exponent - self.bias
             significand = (1 << self.super_mantissa_bits) | mantissa
-        
+
         return sign, exponent, nonbiased_exponent, mantissa, significand
 
     def binary_to_float(self):
@@ -113,10 +113,10 @@ class FP9:
                     return float("nan")
             elif self.data_type == "FP8ALT" and self.mantissa == 7: # no inf for FP8ALT (e4m3)
                 return float("nan")
-    
+
         value = self.significand / (1 << self.super_mantissa_bits) * (2 ** self.nonbiased_exponent)
         return -value if self.sign == 1 else value
-        
+
     def __repr__(self):
         binary_exponent = f"{self.exponent:05b}"
         binary_mantissa = f"{self.mantissa:03b}"
@@ -142,7 +142,7 @@ class FP9:
         """
         if seed is not None:
             random.seed(seed)
-        
+
         sign = random.randint(0, 1)
 
         if data_type == "FP8":
@@ -231,12 +231,12 @@ class FP9:
             binary = f"{sign:01b}{exponent:05b}{mantissa:03b}"
 
         return cls(data_type, binary)
-    
+
     @classmethod
     def float_to_mx(cls, value, data_type = "FP8"): # TODO: Add support for FP6, FP6ALT, FP4
 
         packed = struct.pack('!f', value)
-    
+
         # Convert the packed bytes into a binary string
         binary_string = ''.join(f'{byte:08b}' for byte in packed)
 
