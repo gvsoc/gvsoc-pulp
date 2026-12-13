@@ -51,6 +51,15 @@ class IdmaAxiConfig(Config):
         "and W carry none). 0 for none."
     ))
 
+    write_addr_ahead: bool = cfg_field(default=False, desc=(
+        "Write manager: send the address of each write burst when its AW is "
+        "issued, ahead of its data, as an io_v2 address-only write request "
+        "(data NULL, is_first, not is_last); its first data beat waits until "
+        "the address is accepted. Only towards an interconnect which "
+        "understands it (router_v2 beat variant). Off: the address goes with "
+        "the first data beat."
+    ))
+
 
 class IdmaObiConfig(Config):
     """Parameters of an OBI manager.

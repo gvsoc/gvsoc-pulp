@@ -41,6 +41,7 @@ IdmaAxiWrite::IdmaAxiWrite(vp::Component *top, std::string itf_name, IdmaBackend
     this->traces.new_trace("trace", &this->trace, vp::DEBUG);
 
     this->user_width = cfg.user_width;
+    this->write_addr_ahead = cfg.write_addr_ahead;
     this->req_allocator = vp::IoReqAllocator::get(0, this->user_width);
 
     int log2_width = 0;
@@ -68,6 +69,7 @@ IdmaAxiWrite::IdmaAxiWrite(vp::Component *top, std::string itf_name, IdmaBackend
         this->ctxs[i].slot = i;
         this->ctxs[i].stage.resize(this->page_size + this->width);
         this->ctxs[i].strb.resize(this->page_size + this->width);
+        this->ctxs[i].aw_user.resize(this->user_width);
     }
 }
 
@@ -85,6 +87,7 @@ void IdmaAxiWrite::reset(bool active)
         }
         this->data_queue.clear();
         this->aw_waiting.clear();
+        this->aw_held.clear();
         this->aw_credits = 0;
         if (this->held_beat != nullptr)
         {
@@ -140,7 +143,10 @@ void IdmaAxiWrite::issue_aw(const IdmaSplit &split)
     ctx->beats_sent = 0;
     ctx->num_beats = split.num_beats;
     ctx->aw_issued = true;
+    ctx->aw_accepted = !this->write_addr_ahead;
     ctx->error = false;
+    ctx->addr = split.addr;
+    ctx->user = split.req->user;
 
     if (this->raw_coupling && !split.decouple_aw)
     {
@@ -163,6 +169,76 @@ void IdmaAxiWrite::issue_aw(const IdmaSplit &split)
     this->sig_burst[ctx->slot].set(split.addr);
 
     this->data_queue.push_back(ctx);
+
+    if (ctx->aw_issued)
+    {
+        this->aw_sent(ctx);
+    }
+}
+
+
+void IdmaAxiWrite::aw_sent(WriteCtx *ctx)
+{
+    if (!this->write_addr_ahead)
+    {
+        return;
+    }
+    // The addresses go out in issue order: behind the ones still held
+    if (!this->aw_held.empty() || !this->send_aw(ctx))
+    {
+        this->aw_held.push_back(ctx);
+    }
+}
+
+
+
+// AW handshake of an address-only write request. GRANTED: accepted, the
+// target keeps no pointer to the request. DENIED: held, re-sent on retry.
+// DONE: only legal as an inline error, the burst is then reported invalid.
+bool IdmaAxiWrite::send_aw(WriteCtx *ctx)
+{
+    vp::IoReq *req = &ctx->aw_req;
+    req->prepare();
+    req->set_is_write(true);
+    req->set_addr(ctx->addr);
+    req->set_size((uint64_t)ctx->num_beats * this->width);
+    req->set_data(NULL);
+    req->is_first = true;
+    req->is_last = false;
+    req->burst_id = ctx->slot;
+    req->initiator = ctx;
+    req->set_user(NULL);
+    if (this->user_width > 0)
+    {
+        for (int i = 0; i < this->user_width; i++)
+        {
+            ctx->aw_user[i] = i < 8 ? (uint8_t)(ctx->user >> (8 * i)) : 0;
+        }
+        req->set_user(ctx->aw_user.data());
+    }
+    req->set_resp_status(vp::IO_RESP_OK);
+
+    vp::IoReqStatus status = this->bus.req(req);
+    if (status == vp::IO_REQ_DENIED)
+    {
+        return false;
+    }
+    if (status == vp::IO_REQ_DONE)
+    {
+        if (req->get_resp_status() != vp::IO_RESP_INVALID)
+        {
+            this->trace.fatal("Write address answered inline without error (slot: %d, "
+                "addr: 0x%lx)\n", ctx->slot, ctx->addr);
+        }
+        this->trace.force_warning("Invalid write address (slot: %d, addr: 0x%lx)\n",
+            ctx->slot, ctx->addr);
+        ctx->error = true;
+    }
+
+    this->trace.msg(vp::Trace::LEVEL_TRACE, "Write address accepted (slot: %d, addr: 0x%lx)\n",
+        ctx->slot, ctx->addr);
+    ctx->aw_accepted = true;
+    return true;
 }
 
 
@@ -183,6 +259,7 @@ void IdmaAxiWrite::on_read_first_beat()
         this->aw_waiting.pop_front();
         ctx->aw_issued = true;
         this->trace.msg(vp::Trace::LEVEL_TRACE, "Coupled AW released (slot: %d)\n", ctx->slot);
+        this->aw_sent(ctx);
         // The legalizer may have been waiting for the AW store
         this->be->wake();
     }
@@ -279,7 +356,7 @@ bool IdmaAxiWrite::tick(int64_t now)
     }
 
     WriteCtx *ctx = this->data_queue.front();
-    if (!ctx->aw_issued)
+    if (!ctx->aw_issued || !ctx->aw_accepted)
     {
         return false;
     }
@@ -353,17 +430,30 @@ void IdmaAxiWrite::retry_meth(vp::Block *__this, vp::IoRetryChannel channel)
 {
     IdmaAxiWrite *_this = (IdmaAxiWrite *)__this;
 
-    if (_this->held_beat == nullptr
-        || (channel != vp::IO_RETRY_ANY && channel != vp::IO_RETRY_WRITE))
+    if (channel != vp::IO_RETRY_ANY && channel != vp::IO_RETRY_WRITE)
     {
         return;
     }
 
-    vp::IoReq *beat = _this->held_beat;
-    _this->held_beat = nullptr;
-    _this->held_ctx = nullptr;
+    bool progress = false;
 
-    if (_this->send_beat(beat))
+    // The held data beat, then the held addresses: they are independent, a
+    // refused address never stops the data of the bursts before it
+    if (_this->held_beat != nullptr)
+    {
+        vp::IoReq *beat = _this->held_beat;
+        _this->held_beat = nullptr;
+        _this->held_ctx = nullptr;
+        progress = _this->send_beat(beat);
+    }
+
+    while (!_this->aw_held.empty() && _this->send_aw(_this->aw_held.front()))
+    {
+        _this->aw_held.pop_front();
+        progress = true;
+    }
+
+    if (progress)
     {
         // Next beat next cycle
         _this->be->wake();

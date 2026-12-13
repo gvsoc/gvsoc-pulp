@@ -34,12 +34,15 @@
  * @brief AXI write manager (idma_axi_write + its AW channel, optionally the
  * idma_channel_coupler), an io_v2 beat master.
  *
- * - A split is one write burst: its address phase is free in io_v2 (a write
- *   burst starts with its first data beat), so without the coupler the AW
- *   is considered issued at once. With the RAW coupler (Spatz) the AW waits
- *   for the first response beat of a read burst (one credit per read burst
- *   whose request was not decoupled), and at most num_ax_in_flight AWs
- *   wait.
+ * - A split is one write burst. Without the coupler its AW is issued at
+ *   once; with the RAW coupler (Spatz) it waits for the first response beat
+ *   of a read burst (one credit per read burst whose request was not
+ *   decoupled), and at most num_ax_in_flight AWs wait. By default io_v2 has
+ *   no address phase: the address goes with the first data beat. With
+ *   write_addr_ahead the issued AW is sent as an io_v2 address-only write
+ *   request (data NULL, is_first, not is_last), in issue order; the first
+ *   data beat of the burst waits until it is accepted, a denied one is
+ *   re-sent on retry while the data of earlier bursts keeps flowing.
  * - Data beats: one per cycle when the buffer holds every byte the beat
  *   strobes; the beat covers the contiguous strobed run, carries
  *   is_first / is_last / burst_id and the same initiator for the whole
@@ -104,6 +107,16 @@ private:
         bool in_use = false;
         /// AW sent (always true without the coupler).
         bool aw_issued = false;
+        /// write_addr_ahead: the address-only write request of the burst
+        /// (owned here, the target keeps no pointer to it), its user bytes,
+        /// and whether the bus accepted it (always true without
+        /// write_addr_ahead).
+        vp::IoReq aw_req;
+        std::vector<uint8_t> aw_user;
+        bool aw_accepted = false;
+        /// Address of the burst and its user bits (AWUSER).
+        uint64_t addr = 0;
+        uint64_t user = 0;
         /// Beats sent so far and beats of the burst.
         int beats_sent = 0;
         int num_beats = 0;
@@ -116,6 +129,12 @@ private:
     /// Burst acknowledgement (the data-less last beat, B channel).
     static vp::IoRespAck resp_meth(vp::Block *__this, vp::IoReq *req);
 
+    /// The AW of this burst is issued: with write_addr_ahead, send its
+    /// address-only write request, after the ones still held.
+    void aw_sent(WriteCtx *ctx);
+    /// Send the address-only write request of a burst; returns false when
+    /// the bus denied it.
+    bool send_aw(WriteCtx *ctx);
     /// Send a prepared beat; returns false when the bus denied it.
     bool send_beat(vp::IoReq *beat);
     /// The burst of this context is acknowledged.
@@ -125,6 +144,12 @@ private:
     vp::Trace trace;
     /// The io_v2 beat master (AW + W + B).
     vp::IoMaster bus;
+    /// Send the address of each write burst ahead of its data, as an io_v2
+    /// address-only write request (IdmaAxiConfig::write_addr_ahead).
+    bool write_addr_ahead;
+    /// Address-only write requests refused by the bus, in issue order,
+    /// re-sent on retry.
+    std::deque<WriteCtx *> aw_held;
     /// Pool of size-0 requests the beats are taken from, with user_width
     /// user bytes.
     vp::IoReqAllocator *req_allocator;
