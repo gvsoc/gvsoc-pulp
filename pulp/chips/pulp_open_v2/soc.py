@@ -28,8 +28,9 @@
 #
 # Interconnect, as on GAP9: the cluster and the loader go through an AXI beat
 # router and are cut into 32-bit lanes; each FC port and each lane has a demux
-# which sends the shared L2 to its own port of the L2 log interconnect and
-# everything else to the bridge router (private L2, APB, cluster).
+# which sends the shared L2 and the private L2 to its own port of their L2 log
+# interconnects (one 32-bit port per bank, as in the RTL crossbar) and
+# everything else to the bridge router (APB, cluster).
 # The cluster is an AXI slave of the AXI beat router, which the bridge router
 # reaches for the cluster window.
 
@@ -168,9 +169,9 @@ class PulpOpenV2Soc(Component):
         # separated and cut into 32-bit word lanes, one demux per lane.
         #
         # Every demux (FC data, FC instruction fetches, AXI lanes) sends the
-        # shared L2 to its own port of the L2 log interconnect, which takes word
-        # accesses, and everything else to the bridge router (private L2, APB,
-        # cluster). The FC fetches reach their demux through a limiter which
+        # shared and the private L2 to its own port of their log interconnects,
+        # which take word accesses, and everything else to the bridge router
+        # (APB, cluster). The FC fetches reach their demux through a limiter which
         # cuts them into words.
         nb_axi_lanes = config.axi_width // 4
         axi_limiter = Limiter(self, 'axi_limiter', LimiterConfig(bandwidth=config.axi_width))
@@ -215,6 +216,19 @@ class PulpOpenV2Soc(Component):
         l2_shared_ico = LogIco(self, 'l2_shared_ico', config=LogIcoConfig(
             nb_masters=nb_ico_inputs, nb_slaves=config.l2_shared_banks, interleaving_width=2,
             rr_arb_tree=idma))
+        # The two private banks are contiguous slaves of the same RTL crossbar
+        # (soc_interconnect_wrap, l2_private_slaves), one 32-bit port each:
+        # one word per cycle and bank, arbitrated as the shared banks. Their
+        # crossbar interleaves the 2 banks on the bank size, which maps them
+        # contiguously. one_access_per_input: only the elected request reaches
+        # a bank in a cycle; the two 32-bit lanes of an AXI beat to the same
+        # bank go one after the other (the iDMA moves 4 bytes per cycle to or
+        # from a private bank, 8 to the shared L2).
+        assert config.l2_priv_size & (config.l2_priv_size - 1) == 0
+        l2_priv_ico = LogIco(self, 'l2_priv_ico', config=LogIcoConfig(
+            nb_masters=nb_ico_inputs, nb_slaves=2,
+            interleaving_width=config.l2_priv_size.bit_length() - 1, rr_arb_tree=idma,
+            one_access_per_input=True))
         bridge = Router(self, 'bridge', config=RouterConfig())
         apb = Router(self, 'apb', config=RouterConfig(latency=config.apb_latency))
         # The AXI lanes of lint64_to_32 go straight into the L2 crossbar: no
@@ -276,19 +290,20 @@ class PulpOpenV2Soc(Component):
             axi_read_split.o_OUTPUT(i, demuxes[f'axi_read_{i}'].i_INPUT())
             axi_write_split.o_OUTPUT(i, demuxes[f'axi_write_{i}'].i_INPUT())
 
-        # Demuxes: shared L2 to the log interconnect, the rest to the bridge
+        # Demuxes: shared and private L2 to their log interconnects, the rest
+        # to the bridge
         for port, name in enumerate(masters):
             demuxes[name].o_MAP(l2_shared_ico.i_INPUT(ico_port[name]), mapping=RouterMapping(
                 base=config.l2_shared_base, size=config.l2_shared_size), name='l2_shared')
+            demuxes[name].o_MAP(l2_priv_ico.i_INPUT(ico_port[name]), mapping=RouterMapping(
+                base=config.l2_base, size=2 * config.l2_priv_size), name='l2_priv')
             demuxes[name].o_MAP_DEFAULT(bridge.i_INPUT(port), name='bridge')
 
         for i in range(config.l2_shared_banks):
             l2_shared_ico.o_OUTPUT(i, l2_shared[i].i_INPUT())
 
-        bridge.o_MAP(l2_priv0.i_INPUT(), mapping=RouterMapping(
-            base=config.l2_base, size=config.l2_priv_size), name='l2_priv0')
-        bridge.o_MAP(l2_priv1.i_INPUT(), mapping=RouterMapping(
-            base=config.l2_base + config.l2_priv_size, size=config.l2_priv_size), name='l2_priv1')
+        l2_priv_ico.o_OUTPUT(0, l2_priv0.i_INPUT())
+        l2_priv_ico.o_OUTPUT(1, l2_priv1.i_INPUT())
         bridge.o_MAP(apb.i_INPUT(), mapping=RouterMapping(
             base=config.apb_base, size=config.apb_size, remove_base=False), name='apb')
         # The cluster is behind the AXI crossbar: the bridge reaches it through
