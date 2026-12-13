@@ -47,6 +47,15 @@ class Cva6V2Config(Cva6Config):
     fetch_queue_restart: int = cfg_field(default=1, dump=True, desc=(
         "Cycles between the instruction queue getting room and the next word being fetched."
     ))
+    fetch_line_size: int = cfg_field(default=16, dump=True, desc=(
+        "Bytes of an I$ line (ICACHE_LINE_WIDTH / 8): a predicted taken control flow whose "
+        "next word starts a line missing in the I$ is redirected one cycle later."
+    ))
+    fetch_queue_cf_restart: int = cfg_field(default=5, dump=True, desc=(
+        "Cycles between a predicted control flow leaving the instruction queue, which held "
+        "fetch_queue_cf_depth of them and took no word meanwhile, and the next instruction "
+        "being ready to issue: the word is fetched again (request, response, queue, decode)."
+    ))
     mispredict_penalty: int = cfg_field(default=6, dump=True, desc=(
         "Cycles between the dispatch of a mispredicted control flow and the dispatch of the "
         "first instruction on the right path."

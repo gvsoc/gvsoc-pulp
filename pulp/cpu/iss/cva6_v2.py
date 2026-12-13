@@ -50,6 +50,8 @@ class Cva6Frontend(IssModule):
         iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_DEPTH', self.config.fetch_queue_depth)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_CF_DEPTH', self.config.fetch_queue_cf_depth)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_RESTART', self.config.fetch_queue_restart)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_QUEUE_CF_RESTART', self.config.fetch_queue_cf_restart)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_FETCH_LINE_SIZE', self.config.fetch_line_size)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_MISPREDICT_PENALTY', self.config.mispredict_penalty)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_REDIRECT_PENALTY', self.config.redirect_penalty)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_WRONG_PATH_KILL', self.config.wrong_path_kill)

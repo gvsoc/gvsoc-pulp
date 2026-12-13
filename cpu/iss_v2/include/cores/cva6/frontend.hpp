@@ -87,7 +87,8 @@ private:
 
     // Earliest cycle the word holding the next instruction can be fetched, given the
     // instruction queue occupancy
-    int64_t queue_bound(bool is_cf);
+    int64_t queue_bound();
+    int64_t queue_cf_bound(int64_t cycle, bool is_cf);
 
     // Invalidates the BHT, BTB and RAS entries (flush_bp_i)
     void predictors_flush();
@@ -156,17 +157,22 @@ private:
     bool pending_bp_valid;
     iss_reg_t pending_target;
 
-    // Dispatch cycles of the last instructions and of the last predicted control flows, to
-    // bound how far fetch runs ahead
+    // Dispatch cycles of the last instructions, and cycles the last predicted control flows
+    // left the instruction queue for decode, to bound how far fetch runs ahead
     std::vector<int64_t> dispatch_cycles;
     uint64_t nb_dispatched;
-    std::vector<int64_t> cf_dispatch_cycles;
+    std::vector<int64_t> cf_pop_cycles;
     uint64_t nb_cf_dispatched;
+    // Dispatch cycle of the last instruction
+    int64_t last_dispatch;
+    // Cycle the last predicted control flow was ready to issue
+    int64_t last_cf_cycle;
 
     // Configuration, see Cva6Config
     int queue_depth;
     int queue_cf_depth;
     int queue_restart;
+    int queue_cf_restart;
     int mispredict_penalty;
     int wrong_path_kill;
     int wrong_path_restart;

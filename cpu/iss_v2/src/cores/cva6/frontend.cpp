@@ -10,13 +10,18 @@ Cva6Frontend::Cva6Frontend(Iss &iss)
 : PrefetchSingleLine(iss), iss(iss),
   bht(CONFIG_GVSOC_CVA6_BHT_ENTRIES), btb(CONFIG_GVSOC_CVA6_BTB_ENTRIES),
   ras(CONFIG_GVSOC_CVA6_RAS_DEPTH), dispatch_cycles(CONFIG_GVSOC_CVA6_QUEUE_DEPTH),
-  cf_dispatch_cycles(CONFIG_GVSOC_CVA6_QUEUE_CF_DEPTH)
+  cf_pop_cycles(CONFIG_GVSOC_CVA6_QUEUE_CF_DEPTH)
 {
     this->iss.traces.new_trace("frontend", &this->trace, vp::DEBUG);
+
+    // The frontend takes a fetch word as it comes: a compressed instruction ending a line does
+    // not fetch the next one (the I$ only gets it if the stream goes on)
+    this->tail_compressed_complete = true;
 
     this->queue_depth = CONFIG_GVSOC_CVA6_QUEUE_DEPTH;
     this->queue_cf_depth = CONFIG_GVSOC_CVA6_QUEUE_CF_DEPTH;
     this->queue_restart = CONFIG_GVSOC_CVA6_QUEUE_RESTART;
+    this->queue_cf_restart = CONFIG_GVSOC_CVA6_QUEUE_CF_RESTART;
     this->mispredict_penalty = CONFIG_GVSOC_CVA6_MISPREDICT_PENALTY;
     this->wrong_path_kill = CONFIG_GVSOC_CVA6_WRONG_PATH_KILL;
     this->wrong_path_restart = CONFIG_GVSOC_CVA6_WRONG_PATH_RESTART;
@@ -66,6 +71,8 @@ void Cva6Frontend::reset(bool active)
         this->pending = false;
         this->nb_dispatched = 0;
         this->nb_cf_dispatched = 0;
+        this->last_dispatch = 0;
+        this->last_cf_cycle = 0;
         this->nb_branches = 0;
         this->nb_mispredicts = 0;
         this->nb_wrong_path_misses = 0;
@@ -181,13 +188,13 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
     // stream (re)started, within the room the instruction queue leaves
     iss_reg_t first_word = pc & ~(iss_reg_t)3;
     iss_reg_t last_word = (pc + size - 1) & ~(iss_reg_t)3;
-    int64_t bound = this->queue_bound(bp_valid);
+    int64_t bound = this->queue_bound();
     int64_t cycle;
 
     if (this->redirect)
     {
         this->redirect = false;
-        cycle = std::max(this->redirect_cycle, bound);
+        cycle = this->queue_cf_bound(std::max(this->redirect_cycle, bound), bp_valid);
     }
     else if (first_word == this->word_addr)
     {
@@ -195,12 +202,12 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
     }
     else
     {
-        cycle = std::max(this->word_cycle + 1, bound);
+        cycle = this->queue_cf_bound(std::max(this->word_cycle + 1, bound), bp_valid);
     }
 
     if (last_word != first_word)
     {
-        cycle = std::max(cycle + 1, bound);
+        cycle = this->queue_cf_bound(std::max(cycle + 1, bound), bp_valid);
     }
 
 #ifdef CONFIG_GVSOC_ISS_MMU_TLB_ENTRIES
@@ -231,6 +238,23 @@ void Cva6Frontend::fetch_compute(iss_reg_t pc)
     {
         this->redirect = true;
         this->redirect_cycle = cycle + 2;
+
+        // The I$ is then comparing the tags of the next word, asked for the cycle before: if
+        // it starts a line which misses, the kill of the miss leaves the I$ a cycle without
+        // taking a request (cva6_icache.sv, READ), and the miss is not refilled
+        iss_reg_t next_word = last_word + 4;
+        if ((next_word & (CONFIG_GVSOC_CVA6_FETCH_LINE_SIZE - 1)) == 0)
+        {
+            uint16_t half;
+            int64_t latency;
+            int status = this->probe_half(next_word, half, latency);
+            this->trace.msg(vp::Trace::LEVEL_TRACE, "Next word probe (addr: 0x%lx, status: %d)\n",
+                next_word, status);
+            if (status == 0)
+            {
+                this->redirect_cycle++;
+            }
+        }
     }
 
     this->trace.msg(vp::Trace::LEVEL_TRACE, "Fetch (pc: 0x%lx, cycle: %ld, cf: %d, "
@@ -252,8 +276,13 @@ void Cva6Frontend::retire(iss_insn_t *insn)
     this->dispatch_cycles[this->nb_dispatched++ % this->queue_depth] = cycles;
     if (this->pending_bp_valid)
     {
-        this->cf_dispatch_cycles[this->nb_cf_dispatched++ % this->queue_cf_depth] = cycles;
+        // It left the queue for decode when the instruction before it issued, or when it
+        // came, if later
+        this->cf_pop_cycles[this->nb_cf_dispatched++ % this->queue_cf_depth] =
+            std::max(this->last_dispatch, this->pending_cycle - 1);
+        this->last_cf_cycle = this->pending_cycle;
     }
+    this->last_dispatch = cycles;
 
     if (this->pending_cf == CF_NONE)
     {
@@ -514,24 +543,42 @@ int64_t Cva6Frontend::wrong_path_fetch(iss_reg_t pc, iss_reg_t word, int64_t cyc
     return -1;
 }
 
-int64_t Cva6Frontend::queue_bound(bool is_cf)
+int64_t Cva6Frontend::queue_bound()
 {
     // The instruction being fetched is the next one to be dispatched: the queue has room for
-    // it once the one queue_depth instructions earlier is dispatched, and for a predicted
-    // control flow once the predicted control flow queue_cf_depth earlier is dispatched.
-    // Fetch then restarts, which takes queue_restart cycles.
+    // it once the one queue_depth instructions earlier is dispatched, fetch then restarts,
+    // which takes queue_restart cycles.
     int64_t bound = 0;
     if (this->nb_dispatched >= (uint64_t)this->queue_depth)
     {
         bound = this->dispatch_cycles[this->nb_dispatched % this->queue_depth] +
             this->queue_restart;
     }
-    if (is_cf && this->nb_cf_dispatched >= (uint64_t)this->queue_cf_depth)
-    {
-        bound = std::max(bound, this->cf_dispatch_cycles[this->nb_cf_dispatched %
-            this->queue_cf_depth] + this->queue_restart);
-    }
     return bound;
+}
+
+int64_t Cva6Frontend::queue_cf_bound(int64_t cycle, bool is_cf)
+{
+    // A queue holding queue_cf_depth predicted control flows is not ready (instr_queue.sv,
+    // ready_o): no word is asked for while it is so (4 cycles before it would be ready to
+    // issue: request, response, queue, decode), and a word coming meanwhile (2 cycles before)
+    // with a predicted control flow overflows its address FIFO (replay_o). Either is fetched
+    // again once the oldest of them left for decode (queue_cf_restart).
+    // The queue holds them from the cycle the last one came in (2 cycles before it was
+    // ready to issue) to the cycle the oldest left.
+    if (this->nb_cf_dispatched < (uint64_t)this->queue_cf_depth)
+    {
+        return cycle;
+    }
+    int64_t pop = this->cf_pop_cycles[this->nb_cf_dispatched % this->queue_cf_depth];
+    int64_t full_from = this->last_cf_cycle - 2 + 1;
+    bool full_at_request = cycle - 4 >= full_from && cycle - 4 <= pop;
+    bool full_at_push = is_cf && cycle - 2 >= full_from && cycle - 2 <= pop;
+    if (full_at_request || full_at_push)
+    {
+        return std::max(cycle, pop + this->queue_cf_restart);
+    }
+    return cycle;
 }
 
 void Cva6Frontend::ras_push(iss_reg_t ra)
