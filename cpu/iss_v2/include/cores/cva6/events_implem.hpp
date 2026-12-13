@@ -74,9 +74,28 @@ inline void Cva6Events::event_fdivsqrt_account(uint64_t a, uint64_t b, bool is_s
         is_double ? CONFIG_GVSOC_CVA6_FDIVSQRT_D_CYCLES : CONFIG_GVSOC_CVA6_FDIVSQRT_S_CYCLES;
 }
 
+// pulp-v3 attaches a pending interrupt to the instruction in decode, which reaches commit
+// once every older one has committed: the interrupt waits for the divides (long_commit), the
+// loads in flight and the results of fixed latency not there yet
 inline bool Cva6Events::event_irq_deferred()
 {
-    return this->iss.clock.get_cycles() < this->long_commit;
+    int64_t cycles = this->iss.clock.get_cycles();
+    if (cycles < this->long_commit)
+    {
+        return true;
+    }
+    if (this->iss.regfile.sb_reg_invalid_mask() & ~this->pending_regs)
+    {
+        return true;
+    }
+    for (PendingResult &result : this->pending)
+    {
+        if (result.reg_mask != 0 && result.done > cycles)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline bool Cva6Events::event_insn_issue_blocked(iss_insn_t *insn)
