@@ -59,10 +59,13 @@ from ips.pulp.cluster.cluster_icache import ClusterIcache, ClusterIcacheConfig
 from ips.pulp.mchan.mchan import Mchan, MchanConfig, KIND_BEAT as MCHAN_KIND_BEAT
 from ips.pulp.idma_v3.cluster_dma import ClusterDmaV3
 from ips.pulp.idma_v3.cluster_dma_config import ClusterDmaV3Config
-from ips.pulp.idma_v3.protocol_config import IdmaObiConfig
+from ips.pulp.idma_v3.protocol_config import IdmaAxiConfig, IdmaObiConfig
 from ips.pulp.event_unit.v3.event_unit import EventUnit
 from ips.pulp.timer.timer_v2 import Timer, TimerConfig
 
+
+# Line of the cluster instruction caches, in bytes
+ICACHE_LINE = 16
 
 class PulpOpenV2ClusterConfig(Config):
     """pulp-open cluster: sizing and cluster-absolute address map."""
@@ -190,7 +193,12 @@ class PulpOpenV2Cluster(Component):
             dma_cfg = ClusterDmaV3Config(
                 data_width=config.ext_axi_width,
                 obi=IdmaObiConfig(port_width=4, addr_width=config.l1_size.bit_length() - 1),
-                nb_reg_ports=nb_pe + 2, nb_events=nb_pe, max_num_streams=2)
+                nb_reg_ports=nb_pe + 2, nb_events=nb_pe, max_num_streams=2,
+                # The AWs go ahead of their data (RAWCouplingAvail = 0 in
+                # idma_wrap): on the RTL waveforms it sends up to 6 while a
+                # core is between two stores, which then waits for all their
+                # data (single ID slot of the remapper, soc_ico)
+                axi=IdmaAxiConfig(burst_len=5, write_addr_ahead=True))
             nb_dma_obi_ports = dma_cfg.obi.nb_ports(dma_cfg.data_width)
             nb_dma_ports = 2 * nb_dma_obi_ports
         else:
@@ -250,8 +258,11 @@ class PulpOpenV2Cluster(Component):
         # path: a read goes through in the cycle it arrives, write data one
         # cycle after its address. With the iDMA cluster, its output is the
         # axi_id_remap above, whose single ID slot also serialises the inputs
-        # (per2axi, iDMA read and write, icache refills, an ID each): reads
-        # and writes of one input at a time, each direction apart.
+        # (per2axi, iDMA read and write, the refills of each L1.5 bank, an ID
+        # each): reads
+        # and writes of one ID at a time, each direction apart. A request
+        # elected while blocked keeps the output, as the RTL AXI mux (LockIn)
+        # does in front of the remapper.
         soc_ico    = Router(self, 'soc_ico', config=RouterConfig(
             kind=KIND_BEAT, width=config.ext_axi_width,
             max_pending_bursts_per_input=8,
@@ -274,12 +285,20 @@ class PulpOpenV2Cluster(Component):
             dma = ClusterDmaV3(self, 'dma', config=dma_cfg)
         else:
             dma = Mchan(self, 'dma', config=dma_cfg)
-        # As the RTL (PRIVATE_ICACHE): 512 B L0 per core, a 4 KB L1.5 made of
-        # one bank per core, each with a 4-entry refill tracker
-        # (RefillTracker_4), and refills going to a free way first
+        # As the RTL (icache_hier_top of pulp_cluster, iCacheNumBanks 2): 512 B
+        # L0 per core, a shared 4 KB L1.5 in 2 banks interleaved on the line
+        # address (bit 4 of the 16-byte lines), each with 4 refills in flight
+        # (RefillTracker_4), and refills going to a free way first. Each bank
+        # is an AXI master of its own, its refills with an ID of their own on
+        # the RTL waveforms (inputs 2 and 4 of soc_ico, the axi_mux merging
+        # them being the election of soc_ico). The PRIVATE_ICACHE define of
+        # the RTL only changes a debug message.
         icache = ClusterIcache(self, 'icache', config=ClusterIcacheConfig(
-            nb_cores=nb_pe, l0_size=512, l0_ways=4, l1_size=4096, l1_ways=4,
-            l1_max_refills=4, l1_refill_banks=nb_pe, refill_free_way_first=True))
+            nb_cores=nb_pe, line_size=ICACHE_LINE, l0_size=512, l0_ways=4, l1_size=4096,
+            l1_ways=4, l1_max_refills=4, l1_nb_banks=2 if is_idma else 1,
+            l1_refill_banks=1 if is_idma else 2,
+            l1_bank_pipeline=is_idma,
+            refill_free_way_first=True))
 
         pe_icos = [Router(self, f'pe{i}_ico', config=rtr_cfg()) for i in range(nb_pe)]
         # Cluster-local alias (L1 at 0, peripherals at 0x20_0000), folded back
@@ -365,6 +384,8 @@ class PulpOpenV2Cluster(Component):
             dma.o_EXT(soc_ico.i_INPUT(1))
 
         icache.o_REFILL(soc_ico.i_INPUT(2))
+        if is_idma:
+            icache.o_REFILL(soc_ico.i_INPUT(4), bank=1)
 
         # Events: DMA and timer to every core, FC-channel DMA irq to the cores
         # and up to the SoC. The iDMA completion is one event broadcast to
