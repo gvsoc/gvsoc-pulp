@@ -83,6 +83,16 @@ class RegDmaV3Config(Config):
         "streams, at most 17. The entries of missing streams read as 0."
     ))
 
+    reg64: bool = cfg_field(default=False, desc=(
+        "64-bit register file (the RTL idma_reg64_*, e.g. Cheshire): every "
+        "transfer register has its high half at +4 (0x0D4 dst, 0x0DC src, ...), "
+        "the addresses are {high, low} while length, strides and reps keep "
+        "their low half (32-bit fields as in Cheshire), and an 8-byte aligned "
+        "access is split into two 32-bit ones, low word first (the RTL "
+        "axi_to_reg_v2 with RegDataWidth 32 in front of the register file). "
+        "Off: 32-bit registers, 32-bit accesses only (idma_reg32_3d)."
+    ))
+
     magia_user_regs: bool = cfg_field(default=False, desc=(
         "User registers of the MAGIA iDMA fork (not upstream): user_high at "
         "0x0C4 and user_low at 0x0C8 give the AXI user bits of the writes of "

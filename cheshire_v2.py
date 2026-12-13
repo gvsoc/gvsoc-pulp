@@ -16,27 +16,36 @@
 
 """Cheshire SoC, io_v2.
 
-The Cheshire SoC of the ``cheshire`` target, on the io_v2 protocol around the io_v2 CVA6
-core (``Cva6V2``) with its I$ and D$, as on the ``cva6tb`` board:
+The Cheshire SoC (pulp-platform/cheshire 6c6dd5e, its default configuration, DefaultCfg,
+the one of its simulation testbench) on the io_v2 protocol, around the io_v2 CVA6 core
+(``Cva6V2``) with its I$ and D$:
 
     0x0000_0000  debug ROM, 256 KB
-    0x0100_0000  iDMA (register front-end idma_reg64_2d)
-    0x0200_0000  boot ROM, 256 KB (the Cheshire one: jumps to PLATFORM_ROM)
-    0x0204_0000  CLINT
+    0x0100_0000  iDMA 0.6.4 (register front-end idma_reg64_2d, behind a 32-bit register bus)
+    0x0200_0000  boot ROM, 256 KB (hw/bootrom/cheshire_bootrom.sv of the RTL)
+    0x0204_0000  CLINT, on the 32768 Hz RTC
     0x0300_0000  Cheshire SoC registers (SCRATCH_2 bit 0 ends the simulation)
     0x0300_1000  LLC configuration registers (a plain memory: the LLC is not modelled)
-    0x0300_2000  UART (ns16550, 32-bit registers)
+    0x0300_2000  UART (ns16550, 32-bit registers, byte accesses)
     0x0400_0000  PLIC
-    0x1000_0000  SPM, 128 KB, cached; uncached alias at 0x1400_0000
+    0x1000_0000  SPM, 128 KB (the LLC, all in SPM mode as out of reset), cached; uncached
+                 alias at 0x1400_0000
     0x8000_0000  DRAM, 2 GB, cached
 
 The loader starts the core at the entry point of the binary, as on the cva6tb board: the
 boot ROM, mapped, is not run (its PLATFORM_ROM path cannot reach the DRAM, its 32-bit value
 being sign-extended, and its passive boot waits for SCRATCH_2, which also ends the
-simulation). PLATFORM_ROM reads as the entry point. The LLC is not modelled: HW_FEATURES does
-not announce it and the SPM is a plain memory. The latencies and the caches
-are those of the cva6tb board, calibrated against the pulp-v3 CVA6 RTL, not yet against the
-Cheshire RTL.
+simulation). PLATFORM_ROM reads as the entry point.
+
+What the model leaves out of the RTL:
+- the LLC: its SPM is a plain memory in front of nothing, the DRAM is reached directly and
+  writes to its registers are kept and ignored; HW_FEATURES announces it, as on the RTL;
+- the I2C, SPI host, GPIO, serial link, VGA, USB and bus-error units, absent from
+  HW_FEATURES;
+- of the CVA6 of Cheshire (pulp-v2.0.0, cv64a6_imafdchsclic_sv39_wb): its write-back D$
+  (std_nbdcache, flushed by fence), the H, Zcb, Zicond and CLIC extensions and its PMP.
+  The core, its write-through D$ and its I$ are those of the cva6tb board, calibrated
+  against the pulp-v3 CVA6 RTL, as are the latencies.
 """
 
 try:
@@ -46,11 +55,11 @@ except ImportError:
 
 import gvsoc.runner
 import gvsoc.systree as st
-from gvsoc.signature import IoV2Beat
 from pulp.cpu.iss.cva6_v2 import Cva6V2
 from pulp.cpu.iss.cva6_v2_config import Cva6V2Config
 from pulp.chips.chimera_v2.cheshire_regs import CheshireRegs, CheshireRegsConfig
-from ips.pulp.idma_v2.cheshire_dma import CheshireDmaV2
+from ips.pulp.idma_v3.reg_dma import RegDmaV3
+from ips.pulp.idma_v3.reg_dma_config import RegDmaV3Config
 import memory.memory_v3 as memory_v3
 from memory.memory_v3 import MemoryV3Config
 from vp.clock_domain import Clock_domain
@@ -65,8 +74,9 @@ import utils.loader.loader_v2 as loader_v2
 from gvrun.parameter import TargetParameter
 
 
-CORE_FREQUENCY = 10000000
-RTC_FREQUENCY = 1000000
+# The clocks of the RTL testbench (ClkPeriodSys 5 ns, ClkPeriodRtc 30518 ns)
+CORE_FREQUENCY = 200000000
+RTC_FREQUENCY = 32768
 
 DEBUG_ROM_BASE = 0x00000000
 IDMA_BASE = 0x01000000
@@ -83,8 +93,11 @@ SPM_SIZE = 0x20000
 DRAM_BASE = 0x80000000
 DRAM_SIZE = 0x80000000
 
-# HW_FEATURES of the SoC registers: boot ROM, UART and DMA (bits 0, 2 and 6), no LLC
-HW_FEATURES = (1 << 0) | (1 << 2) | (1 << 6)
+# HW_FEATURES of the SoC registers: boot ROM, LLC, UART and DMA (bits 0, 1, 2 and 6), the
+# modelled units of the default configuration
+HW_FEATURES = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6)
+# LLC_SIZE: 8 ways of 256 lines of 8 64-bit blocks, also the SPM size
+LLC_SIZE = SPM_SIZE
 
 # Latency of the accesses, from the caches to the memory and back, and of the peripherals,
 # as on the cva6tb board
@@ -110,7 +123,7 @@ class Soc(st.Component):
         debug_rom = memory_v3.Memory(self, 'debug_rom', config=MemoryV3Config(size=ROM_SIZE,
             latency=0, stim_file=self.get_file_path('pulp/chips/pulp/debug_rom.bin')))
         bootrom = memory_v3.Memory(self, 'bootrom', config=MemoryV3Config(size=ROM_SIZE,
-            latency=0, stim_file=self.get_file_path('pulp/chips/chimera/bootrom.bin')))
+            latency=0, stim_file=self.get_file_path('pulp/chips/cheshire_v2/bootrom.bin')))
         spm = memory_v3.Memory(self, 'spm', config=MemoryV3Config(size=SPM_SIZE,
             atomics=True, latency=0))
         dram = memory_v3.Memory(self, 'dram', config=MemoryV3Config(size=DRAM_SIZE,
@@ -118,12 +131,15 @@ class Soc(st.Component):
         llc_regs = memory_v3.Memory(self, 'llc_regs', config=MemoryV3Config(size=0x1000,
             latency=0))
         regs = CheshireRegs(self, 'regs', config=CheshireRegsConfig(rtc_freq=RTC_FREQUENCY,
-            hw_features=HW_FEATURES))
+            hw_features=HW_FEATURES, llc_size=LLC_SIZE))
         uart = ns16550_v2.Ns16550V2(self, 'uart', offset_shift=2)
         clint = cpu.clint_v2.ClintV2(self, 'clint', frequency=RTC_FREQUENCY)
         plic = cpu.plic_v2.PlicV2(self, 'plic', ndev=1)
-        idma = CheshireDmaV2(self, 'idma', transfer_queue_size=8, burst_queue_size=8,
-            axi_width=8)
+        # The iDMA of cheshire_idma_wrap: 2D, 64-bit AXI, 16 bursts in flight, MemSysDepth 8,
+        # a job FIFO of 2, the read/write coupler
+        idma = RegDmaV3(self, 'idma', config=RegDmaV3Config(data_width=8, num_ax_in_flight=16,
+            buffer_depth=3, meta_fifo_depth=3 + 16 + 8, raw_coupling=True, req_fifo_depth=2,
+            nb_dims=2, max_num_streams=16, reg64=True))
 
         # The crossbar. Requests are handled inline; the latencies are on the paths of the
         # caches.
@@ -198,8 +214,8 @@ class Soc(st.Component):
         icache.o_FLUSH_ACK(host.i_FLUSH_CACHE_ACK())
 
         # The iDMA, on the crossbar: its accesses bypass the D$, which is write-through
-        idma.itf_bind('axi_read', ico.i_INPUT(6), signature=IoV2Beat(8))
-        idma.itf_bind('axi_write', ico.i_INPUT(7), signature=IoV2Beat(8))
+        idma.o_AXI_READ(ico.i_INPUT(6))
+        idma.o_AXI_WRITE(ico.i_INPUT(7))
 
         # The loader writes the binary through the crossbar and starts the core at its entry
         # point, also given to the SoC registers (PLATFORM_ROM)

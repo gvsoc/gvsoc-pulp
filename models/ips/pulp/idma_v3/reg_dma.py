@@ -82,6 +82,11 @@ class RegDmaV3(gvsoc.systree.Component):
     0x100   DST_STRIDE_3    0x108 SRC_STRIDE_3, 0x110 REPS_3
     ======  ==============  ==============================================
 
+    With ``reg64`` (idma_reg64_*, Cheshire) each transfer register has its
+    high half at +4 (0x0D4 DST_ADDR_HIGH, 0x0DC SRC_ADDR_HIGH, ...), the
+    addresses are {high, low}, and an 8-byte aligned access is split into two
+    32-bit ones, low word first, as the RTL axi_to_reg_v2 does.
+
     The NEXT_ID / DONE_ID offsets are those of the default ``max_num_streams``
     of 16: they are at 0x004 + 4 N and 0x004 + 8 N, N being
     ``max_num_streams``; the entries of the other streams read as 0.

@@ -55,6 +55,13 @@ class IdmaBackend;
  *
  *   0x0C4 / 0x0C8      user_high / user_low
  *
+ * With reg64 (idma_reg64_*, the register file of Cheshire), every transfer
+ * register has its high half at +4 (0x0D4 dst high, 0x0DC src high, ...,
+ * 0x114 reps 3 high). The addresses are {high, low}; length, strides and reps
+ * keep their low half (the 32-bit fields of Cheshire). An 8-byte aligned
+ * access is split into two 32-bit accesses, low word first, as the RTL
+ * axi_to_reg_v2 (RegDataWidth 32) in front of the register file does.
+ *
  * N is the length of the STATUS / NEXT_ID / DONE_ID arrays of the register
  * file (max_num_streams): 16 in the upstream one, whatever the number of
  * streams, and the entries of missing streams read as 0.
@@ -109,8 +116,10 @@ public:
     ///                      arrays, from nb_streams to 17.
     /// @param user_low_width Bits of user_low in the user field of the
     ///                      transfers (0: no user registers).
+    /// @param reg64         64-bit register file (high halves at +4) behind a
+    ///                      bus splitting 8-byte accesses into two words.
     IdmaFeReg(vp::Component *top, int nb_ports, int nb_streams, int nb_events, int launch_bubble,
-        int max_num_streams, int user_low_width=0);
+        int max_num_streams, int user_low_width=0, bool reg64=false);
 
     /// Hardware reset; the block starts gated when the enable wire is bound.
     void reset(bool active) override;
@@ -145,6 +154,16 @@ private:
         vp::Register<uint32_t> reps_3;
         vp::Register<uint32_t> user_high;
         vp::Register<uint32_t> user_low;
+        /// High halves of the transfer registers (reg64 only).
+        vp::Register<uint32_t> dst_high;
+        vp::Register<uint32_t> src_high;
+        vp::Register<uint32_t> length_high;
+        vp::Register<uint32_t> dst_stride_2_high;
+        vp::Register<uint32_t> src_stride_2_high;
+        vp::Register<uint32_t> reps_2_high;
+        vp::Register<uint32_t> dst_stride_3_high;
+        vp::Register<uint32_t> src_stride_3_high;
+        vp::Register<uint32_t> reps_3_high;
         /// A launch was denied on this port and waits for that stream.
         bool launch_pending = false;
         int pending_stream = 0;
@@ -152,6 +171,9 @@ private:
 
     /// Register access on one port (decode, see the class description).
     static vp::IoReqStatus req(vp::Block *__this, vp::IoReq *req, int port);
+    /// One 32-bit register access of a port, the response status set in req.
+    vp::IoReqStatus access(RegPort *port, uint64_t offset, bool is_write, uint32_t *data,
+        vp::IoReq *req);
     /// Clock gate wire.
     static void enable_sync(vp::Block *__this, bool value);
     /// Applies the pending completions to DONE_ID and pulses the events.
@@ -190,4 +212,6 @@ private:
     int max_num_streams;
     /// Bits of user_low in the user field, 0 without user registers.
     int user_low_width;
+    /// 64-bit register file, 8-byte accesses split in two (see above).
+    bool reg64;
 };

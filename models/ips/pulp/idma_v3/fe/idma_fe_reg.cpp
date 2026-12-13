@@ -94,20 +94,30 @@ IdmaFeReg::RegPort::RegPort(IdmaFeReg *top, int id)
     src_stride_3(*this, "src_stride_3", 32, true, 0),
     reps_3(*this, "reps_3", 32, true, 0),
     user_high(*this, "user_high", 32, true, 0),
-    user_low(*this, "user_low", 32, true, 0)
+    user_low(*this, "user_low", 32, true, 0),
+    dst_high(*this, "dst_high", 32, true, 0),
+    src_high(*this, "src_high", 32, true, 0),
+    length_high(*this, "length_high", 32, true, 0),
+    dst_stride_2_high(*this, "dst_stride_2_high", 32, true, 0),
+    src_stride_2_high(*this, "src_stride_2_high", 32, true, 0),
+    reps_2_high(*this, "reps_2_high", 32, true, 0),
+    dst_stride_3_high(*this, "dst_stride_3_high", 32, true, 0),
+    src_stride_3_high(*this, "src_stride_3_high", 32, true, 0),
+    reps_3_high(*this, "reps_3_high", 32, true, 0)
 {
 }
 
 
 
 IdmaFeReg::IdmaFeReg(vp::Component *top, int nb_ports, int nb_streams, int nb_events,
-    int launch_bubble, int max_num_streams, int user_low_width)
+    int launch_bubble, int max_num_streams, int user_low_width, bool reg64)
 :   Block(top, "fe"),
     trace_irq(*this, "irq", 1, vp::SignalCommon::ResetKind::HighZ),
     done_event(this, &IdmaFeReg::done_handler),
     launch_bubble(launch_bubble),
     max_num_streams(max_num_streams),
-    user_low_width(user_low_width)
+    user_low_width(user_low_width),
+    reg64(reg64)
 {
     this->traces.new_trace("trace", &this->trace, vp::DEBUG);
 
@@ -206,8 +216,6 @@ vp::IoReqStatus IdmaFeReg::req(vp::Block *__this, vp::IoReq *req, int port_id)
     uint64_t offset = req->get_addr();
     bool is_write = req->get_is_write();
     uint32_t *data = (uint32_t *)req->get_data();
-    int nb_streams = _this->streams.size();
-    int max_num_streams = _this->max_num_streams;
 
     if (!_this->enabled)
     {
@@ -219,6 +227,22 @@ vp::IoReqStatus IdmaFeReg::req(vp::Block *__this, vp::IoReq *req, int port_id)
         return vp::IO_REQ_DONE;
     }
 
+    req->set_resp_status(vp::IO_RESP_OK);
+
+    if (_this->reg64 && req->get_size() == 8 && (offset & 7) == 0)
+    {
+        // axi_to_reg_v2: two 32-bit accesses, low word first. A NEXT_ID read
+        // is the only access with a side effect, and the only one denied: the
+        // retry replays the word pair, harmless as long as the other word of
+        // the pair is not a launch too (two NEXT_ID of existing streams).
+        vp::IoReqStatus status = _this->access(port, offset, is_write, data, req);
+        if (status != vp::IO_REQ_DONE || req->get_resp_status() != vp::IO_RESP_OK)
+        {
+            return status;
+        }
+        return _this->access(port, offset + 4, is_write, data + 1, req);
+    }
+
     if (req->get_size() != 4)
     {
         _this->trace.force_warning("Unsupported access size (port: %d, offset: 0x%lx, "
@@ -227,7 +251,18 @@ vp::IoReqStatus IdmaFeReg::req(vp::Block *__this, vp::IoReq *req, int port_id)
         return vp::IO_REQ_DONE;
     }
 
-    req->set_resp_status(vp::IO_RESP_OK);
+    return _this->access(port, offset, is_write, data, req);
+}
+
+
+
+vp::IoReqStatus IdmaFeReg::access(RegPort *port, uint64_t offset, bool is_write, uint32_t *data,
+    vp::IoReq *req)
+{
+    IdmaFeReg *_this = this;
+    int port_id = port->id;
+    int nb_streams = this->streams.size();
+    int max_num_streams = this->max_num_streams;
 
     // Per-stream registers: STATUS, then NEXT_ID, then DONE_ID arrays of
     // max_num_streams entries
@@ -292,6 +327,30 @@ vp::IoReqStatus IdmaFeReg::req(vp::Block *__this, vp::IoReq *req, int port_id)
         case REG_DST_STRIDE_3: reg = &port->dst_stride_3; break;
         case REG_SRC_STRIDE_3: reg = &port->src_stride_3; break;
         case REG_REPS_3:       reg = &port->reps_3; break;
+        case REG_DST_ADDR + 4:
+        case REG_SRC_ADDR + 4:
+        case REG_LENGTH + 4:
+        case REG_DST_STRIDE_2 + 4:
+        case REG_SRC_STRIDE_2 + 4:
+        case REG_REPS_2 + 4:
+        case REG_DST_STRIDE_3 + 4:
+        case REG_SRC_STRIDE_3 + 4:
+        case REG_REPS_3 + 4:
+            if (_this->reg64)
+            {
+                vp::Register<uint32_t> *high[] = {
+                    &port->dst_high, &port->src_high, &port->length_high,
+                    &port->dst_stride_2_high, &port->src_stride_2_high, &port->reps_2_high,
+                    &port->dst_stride_3_high, &port->src_stride_3_high, &port->reps_3_high,
+                };
+                reg = high[(offset - REG_DST_ADDR - 4) / 8];
+                break;
+            }
+            // No high halves: invalid like any other offset
+            _this->trace.force_warning("Invalid register access (port: %d, offset: 0x%lx)\n",
+                port_id, offset);
+            req->set_resp_status(vp::IO_RESP_INVALID);
+            return vp::IO_REQ_DONE;
         case REG_USER_HIGH:
         case REG_USER_LOW:
             if (_this->user_low_width > 0)
@@ -353,6 +412,12 @@ vp::IoReqStatus IdmaFeReg::launch(RegPort *port, int stream_id, uint32_t *rdata)
     IdmaNdReq *req = new IdmaNdReq();
     req->src = port->src.get();
     req->dst = port->dst.get();
+    if (this->reg64)
+    {
+        // Length, strides and reps keep their low half (32-bit in Cheshire)
+        req->src |= (uint64_t)port->src_high.get() << 32;
+        req->dst |= (uint64_t)port->dst_high.get() << 32;
+    }
     req->length = port->length.get();
     req->src_stride[0] = port->src_stride_2.get();
     req->dst_stride[0] = port->dst_stride_2.get();

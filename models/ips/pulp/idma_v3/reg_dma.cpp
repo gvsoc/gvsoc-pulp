@@ -63,7 +63,7 @@ RegDma::RegDma(vp::ComponentConf &config)
 :   vp::Component(config, this->cfg),
     fe(this, 1, 1, 0, this->cfg.launch_bubble, this->cfg.max_num_streams,
         // The MAGIA fork's user registers, only with its option
-        this->cfg.magia_user_regs ? this->cfg.user_low_width : 0),
+        this->cfg.magia_user_regs ? this->cfg.user_low_width : 0, this->cfg.reg64),
     me(this, "me", this->cfg.req_fifo_depth, this->cfg.nb_dims, this->fe.stream(0)),
     be(this, "be", backend_params(this->cfg), &this->me)
 {
