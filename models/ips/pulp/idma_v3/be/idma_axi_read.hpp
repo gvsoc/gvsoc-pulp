@@ -69,6 +69,7 @@ public:
     bool not_bursting() override { return false; }
     uint32_t bytes_to_page_boundary(uint64_t addr) override;
     bool ar_ready() override;
+    bool ar_held() override { return this->held_ar != nullptr; }
     void *issue_ar(const IdmaSplit &split) override;
     void retry_held_beat() override;
     bool holding_beat() override { return this->held_resp != nullptr; }

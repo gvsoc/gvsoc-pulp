@@ -87,7 +87,20 @@ uint64_t IdmaLegalizer::bytes_to_boundary(const Side &side, uint32_t manager_byt
 
 
 
-bool IdmaLegalizer::take_request(int64_t now)
+bool IdmaLegalizer::sides_ready(int64_t now)
+{
+    // The read side: no address held back by the bus (the AR register), room
+    // in the read datapath FIFO. The write side: room in its datapath and
+    // last FIFOs and in the manager's address channel.
+    bool r = this->rm == nullptr || (this->be->r_fifo.can_push(now) && !this->rm->ar_held());
+    bool w = this->wm == nullptr || (this->be->w_fifo.can_push(now)
+        && this->be->wlast.can_push(now) && this->wm->aw_ready());
+    return r && w;
+}
+
+
+
+bool IdmaLegalizer::take_request(int64_t now, bool sides_ready)
 {
     // The mid-end hands over at most one 1D request per cycle
     if (this->last_take_cycle == now)
@@ -105,6 +118,18 @@ bool IdmaLegalizer::take_request(int64_t now)
     // of 64-byte lines issues the next line's read before the previous line's
     // last beat.
     if (this->wm != nullptr && this->wm->aw_unissued() > this->wm->aw_depth())
+    {
+        return false;
+    }
+
+    // The RTL loads the next request only in a cycle where both sides are
+    // ready (ready_o = r_done & w_done & r_ready_i & w_ready_i). While the bus
+    // holds a read address back, its register (the AR fall-through register)
+    // is full, and the next request waits; behind a crossbar which takes the
+    // address late, the write side fills up meanwhile with the words of the
+    // stalled burst, and the next line of an ND transfer then waits for its
+    // data: a single line in flight instead of two.
+    if (!sides_ready)
     {
         return false;
     }
@@ -231,7 +256,7 @@ bool IdmaLegalizer::step(int64_t now)
     if (!this->r.valid && !this->w.valid)
     {
         // Idle: a request taken now produces its first split next cycle
-        return this->take_request(now);
+        return this->take_request(now, this->sides_ready(now));
     }
 
     // A zero-length request queued behind the current one bypasses the
@@ -249,6 +274,7 @@ bool IdmaLegalizer::step(int64_t now)
 
     // The RTL flow control: r_ready = r_dp_req_in_ready & ar_ready,
     // w_ready = w_dp_req_in_ready & aw_ready & w_last_ready
+    bool ready_before = this->sides_ready(now);
     bool r_ready = this->r.valid && this->be->r_fifo.can_push(now) && this->rm->ar_ready();
     bool w_ready = this->w.valid && this->be->w_fifo.can_push(now)
         && this->be->wlast.can_push(now) && this->wm->aw_ready();
@@ -319,7 +345,7 @@ bool IdmaLegalizer::step(int64_t now)
     {
         // Last split: the next request is taken in the same cycle
         this->req = nullptr;
-        this->take_request(now);
+        this->take_request(now, ready_before);
     }
 
     return active;

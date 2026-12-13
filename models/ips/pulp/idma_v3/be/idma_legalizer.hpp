@@ -96,7 +96,10 @@ private:
     uint64_t bytes_to_boundary(const Side &side, uint32_t manager_bytes, bool not_bursting);
 
     /// Try to take the next 1D request from the mid-end.
-    bool take_request(int64_t now);
+    bool take_request(int64_t now, bool sides_ready);
+    /// The read and write sides can take a split this cycle, before its
+    /// pushes (the RTL r_ready_i and w_ready_i the next request needs).
+    bool sides_ready(int64_t now);
     /// Adapt the sides of a request with a compute operation.
     void setup_compute(Idma1dReq *req);
     /// Build the split of one side.

@@ -55,6 +55,10 @@ public:
     /// True when the address channel can take one more split this cycle.
     virtual bool ar_ready() = 0;
 
+    /// True while the bus holds back an address already presented (the RTL
+    /// AR register is full): the legalizer takes no new request meanwhile.
+    virtual bool ar_held() { return false; }
+
     /// Issue the address phase of a split (same cycle as the legalizer emits
     /// it). Returns a token identifying the burst, echoed back with its
     /// response beats so the back-end can check they arrive in order.
