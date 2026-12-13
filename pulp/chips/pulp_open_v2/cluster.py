@@ -266,12 +266,16 @@ class PulpOpenV2Cluster(Component):
         # each): reads
         # and writes of one ID at a time, each direction apart. A request
         # elected while blocked keeps the output, as the RTL AXI mux (LockIn)
-        # does in front of the remapper.
+        # does in front of the remapper. That mux takes the crossbar slave
+        # ports in turn: per2axi (input 0), the instruction refills (inputs 2
+        # and 4, the two L1.5 banks merged into one AXI port by the icache, so
+        # they share a turn, one refill per turn) and the iDMA (inputs 1 and
+        # 3) (arb_groups).
         soc_ico    = Router(self, 'soc_ico', config=RouterConfig(
             kind=KIND_BEAT, width=config.ext_axi_width,
             max_pending_bursts_per_input=8,
             max_input_pending_size=0, combinational=True,
-            single_id_outputs=is_idma))
+            single_id_outputs=is_idma, arb_groups='0,2,1,2,1' if is_idma else ''))
         # SoC to cluster AXI slave, behind the SoC to cluster axi_cdc: the
         # cluster AXI crossbar, a beat router as soc_ico, whose outputs get
         # the axi2mem / axi2per adapters inserted by the framework
