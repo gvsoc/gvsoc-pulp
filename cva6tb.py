@@ -218,9 +218,11 @@ class Soc(st.Component):
             # groups dcache, dmiss, wbdcache, mem, lsu, atomics, system, irq): with
             # DRAM_LATENCY, a clean miss is 35 cycles to its user like on wt_dcache, a dirty
             # victim adds its write round trip, a store hit takes 3 cycles in the store port,
-            # a flush 2 cycles per set and 7 per dirty line, an atomic the flush then 66
+            # a flush 2 cycles per set and 7 per dirty line, an atomic the flush then 66; a store
+            # which waited for the MSHR replays a cycle after its release (store2_mshr, and
+            # the sequential stores of the Cheshire calibration)
             refill_latency=6, refill_save=2, miss_load_free_delay=2, writeback_latency=8, uncached_latency=6,
-            ni_load_delay=2, store_commit_delay=3, alias_delay=2, flush_writeback_cycles=5,
+            ni_load_delay=2, store_commit_delay=3, alias_delay=2, flush_writeback_cycles=5, store_mshr_replay=1,
             uncached_store_cycles=5, uncached_write_delay=1, amo_latency=17, amo_accesses=2,
             lrsc_latency=13, sc_fail_latency=14))
 

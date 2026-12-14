@@ -18,7 +18,7 @@
 
 The Cheshire SoC (pulp-platform/cheshire 6c6dd5e, its default configuration, DefaultCfg,
 the one of its simulation testbench) on the io_v2 protocol, around the io_v2 CVA6 core
-(``Cva6V2``) with its I$ and D$:
+(``Cva6V2``) with its I$ and its write-back D$:
 
     0x0000_0000  debug ROM, 256 KB
     0x0100_0000  iDMA 0.6.4 (register front-end idma_reg64_2d, behind a 32-bit register bus)
@@ -28,7 +28,7 @@ the one of its simulation testbench) on the io_v2 protocol, around the io_v2 CVA
     0x0300_1000  LLC configuration registers (a plain memory: the LLC is not modelled)
     0x0300_2000  UART (ns16550, 32-bit registers, byte accesses)
     0x0400_0000  PLIC
-    0x1000_0000  SPM, 128 KB (the LLC, all in SPM mode as out of reset), cached; uncached
+    0x1000_0000  SPM, 128 KB (the LLC, all in SPM mode as the boot ROM sets it), cached; uncached
                  alias at 0x1400_0000
     0x8000_0000  DRAM, 2 GB, cached
 
@@ -48,14 +48,19 @@ testbench loads the binary through JTAG; soc/rtl_config selects its configuratio
 1 AXI-RT, 2 CLIC, 3 vCLIC).
 
 What the model leaves out of the RTL:
-- the LLC: its SPM is a plain memory in front of nothing, the DRAM is reached directly and
-  writes to its registers are kept and ignored; HW_FEATURES announces it, as on the RTL;
+- the LLC: its SPM is a plain memory in front of nothing, the DRAM is reached directly (as
+  through the bypass of the LLC, all SPM as the boot ROM leaves it) and writes to its
+  registers are kept and ignored; HW_FEATURES announces it, as on the RTL;
 - the I2C, SPI host, GPIO, serial link, VGA, USB and bus-error units, absent from
   HW_FEATURES;
-- of the CVA6 of Cheshire (pulp-v2.0.0, cv64a6_imafdchsclic_sv39_wb): its write-back D$
-  (std_nbdcache, flushed by fence), the H, Zcb, Zicond and CLIC extensions and its PMP.
-  The core, its write-through D$ and its I$ are those of the cva6tb board, calibrated
-  against the pulp-v3 CVA6 RTL, as are the latencies.
+- of the CVA6 of Cheshire (cv64a6_imafdchxhclic_sv39_wb): the H, Zcb, Zicond and CLIC
+  extensions and its PMP.
+
+Timing: the core, its write-back D$ (std_nbdcache) and its I$ are those of the
+cva6tb_cheshire board, calibrated against the same CVA6 on its standalone testbench
+(tests/calibration/targets/cva6); the latencies of the SoC (DRAM through the bypass of the
+LLC, SPM, peripherals) are fitted on the Cheshire RTL (tests/calibration/targets/cheshire,
+which also lists what does not match yet).
 """
 
 try:
@@ -76,7 +81,7 @@ from memory.memory_v3 import MemoryV3Config
 from vp.clock_domain import Clock_domain
 import interco.router_v2 as router_v2
 from interco.router_v2 import RouterConfig, RouterMapping, KIND_BANDWIDTH
-from cache.wt_dcache import WtDcache, WtDcacheConfig, WtDcacheRegion
+from cache.std_dcache import StdDcache, StdDcacheConfig, StdDcacheRegion
 from cache.cache_v4 import Cache, CacheConfig
 import devices.uart.ns16550_v2 as ns16550_v2
 import cpu.clint_v2
@@ -110,13 +115,16 @@ HW_FEATURES = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6)
 # LLC_SIZE: 8 ways of 256 lines of 8 64-bit blocks, also the SPM size
 LLC_SIZE = SPM_SIZE
 
-# Latency of the accesses, from the caches to the memory and back, and of the peripherals,
-# as on the cva6tb board
-MEM_LATENCY = 24
-PERIPH_LATENCY = 2
+# Latency of the accesses, from the caches to the memory and back, fitted on the Cheshire
+# RTL (tests/calibration/targets/cheshire): the DRAM through the bypass of the LLC (all
+# SPM), the SPM of the LLC (cached and uncached windows), the peripherals behind the AXI to
+# register-bus bridge
+DRAM_LATENCY = 6
+SPM_LATENCY = 9
+PERIPH_LATENCY = 12
 # The I$ (cva6_icache): size, and the cycles a refill adds on top of the memory latency
 ICACHE_SIZE = 16384
-ICACHE_REFILL_LATENCY = 10
+ICACHE_REFILL_LATENCY = 8
 # Cycles of a flush (fence.i): one set invalidated per cycle
 ICACHE_FLUSH_CYCLES = 256
 
@@ -183,28 +191,30 @@ class Soc(st.Component):
 
         # The LSU of pulp-v3, as on the cva6tb board: 2 loads in flight among the accesses,
         # a store stalls the core for the latency the D$ gives it, a fence waits for the
-        # stores and flushes the pipeline, no write-after-write stall
+        # stores and flushes the pipeline, no write-after-write stall. The I$ of
+        # std_cache_subsystem leaves a killed miss outstanding.
         host = Cva6V2(self, 'host', config=Cva6V2Config(isa='rv64imafdc',
             boot_addr=BOOTROM_BASE, htif=False, lsu_outstanding=4, lsu_outstanding_loads=2,
             lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True,
-            lsu_dcache_csr=0x7C1))
+            lsu_dcache_csr=0x7C1, icache_outstanding_kill=True))
 
-        # The data side: the D$ (wt_dcache, with the parameters of the cva6tb board). The
-        # SPM and the DRAM are cached, the uncached SPM window is not, the rest is
-        # non-idempotent.
-        dcache = WtDcache(self, 'dcache', config=WtDcacheConfig(
-            cached_regions=[WtDcacheRegion(base=SPM_BASE, size=SPM_SIZE),
-                WtDcacheRegion(base=DRAM_BASE, size=DRAM_SIZE)],
-            ni_regions=[WtDcacheRegion(base=0, size=SPM_BASE)],
-            refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
-            alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=17,
-            amo_accesses=2, lrsc_latency=13, sc_fail_latency=14, write_chunks=True,
-            ni_write_latency=6))
+        # The data side: the D$ of the CVA6 of Cheshire, std_nbdcache (write-back,
+        # write-allocate, flushed and invalidated by every fence, fence.i and atomic), with the
+        # parameters calibrated on the cva6tb_cheshire board. The SPM and the DRAM are cached,
+        # the uncached SPM window is not, the rest is non-idempotent.
+        dcache = StdDcache(self, 'dcache', config=StdDcacheConfig(
+            cached_regions=[StdDcacheRegion(base=SPM_BASE, size=SPM_SIZE),
+                StdDcacheRegion(base=DRAM_BASE, size=DRAM_SIZE)],
+            ni_regions=[StdDcacheRegion(base=0, size=SPM_BASE)],
+            refill_latency=6, refill_save=2, miss_load_free_delay=2, writeback_latency=8,
+            uncached_latency=6, ni_load_delay=2, store_commit_delay=3, alias_delay=2,
+            flush_writeback_cycles=5, store_mshr_replay=1, uncached_store_cycles=5, uncached_write_delay=1,
+            amo_latency=17, amo_accesses=2, lrsc_latency=13, sc_fail_latency=14))
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(ico.i_INPUT(0), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
-            remove_base=False, latency=MEM_LATENCY), name='mem')
+            remove_base=False, latency=SPM_LATENCY), name='mem')
         dbus.o_MAP(ico.i_INPUT(1), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
-            remove_base=False, latency=MEM_LATENCY), name='dram')
+            remove_base=False, latency=DRAM_LATENCY), name='dram')
         dbus.o_MAP(ico.i_INPUT(2), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
             name='periph')
         host.o_DATA(dcache.i_INPUT())
@@ -218,9 +228,9 @@ class Soc(st.Component):
             flush_cycles=ICACHE_FLUSH_CYCLES))
         ibus = router_v2.Router(self, 'ibus', config=RouterConfig(kind=KIND_BANDWIDTH))
         ibus.o_MAP(ico.i_INPUT(3), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
-            remove_base=False, latency=MEM_LATENCY), name='mem')
+            remove_base=False, latency=SPM_LATENCY), name='mem')
         ibus.o_MAP(ico.i_INPUT(4), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
-            remove_base=False, latency=MEM_LATENCY), name='dram')
+            remove_base=False, latency=DRAM_LATENCY), name='dram')
         ibus.o_MAP(ico.i_INPUT(5), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
             name='periph')
         host.o_FETCH(icache.i_INPUT())
@@ -230,7 +240,8 @@ class Soc(st.Component):
         host.o_FLUSH_CACHE(icache.i_FLUSH())
         icache.o_FLUSH_ACK(host.i_FLUSH_CACHE_ACK())
 
-        # The iDMA, on the crossbar: its accesses bypass the D$, which is write-through
+        # The iDMA, on the crossbar: its accesses bypass the D$, which the software flushes
+        # (a fence) before handing it buffers
         idma.o_AXI_READ(ico.i_INPUT(6))
         idma.o_AXI_WRITE(ico.i_INPUT(7))
 
