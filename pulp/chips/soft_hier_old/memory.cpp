@@ -257,10 +257,7 @@ vp::IoReqStatus Memory::req(vp::Block *__this, vp::IoReq *req)
     }
 
     //Add power consumption for accesses
-    for(int i=0; i<size; i++)
-    {
-        _this->access_byte_power.account_energy_quantum();
-    }
+    _this->access_byte_power.account_energy_quantum(size);
 
 #ifdef VP_TRACE_ACTIVE
     if (_this->power_trigger)
