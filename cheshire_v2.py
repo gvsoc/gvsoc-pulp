@@ -37,6 +37,10 @@ boot ROM, mapped, is not run (its PLATFORM_ROM path cannot reach the DRAM, its 3
 being sign-extended, and its passive boot waits for SCRATCH_2, which also ends the
 simulation). PLATFORM_ROM reads as the entry point.
 
+Its PulpOS port is pulpos.cheshire_v2 (the rv64 CVA6 port of pulpos/core: UART console,
+SCRATCH_2 exit, events, threads and time on the CLINT): a PulpOS program runs the same on
+GVSoC and on the RTL.
+
 With --platform rtl, the binary runs instead on the Cheshire RTL with its simulation testbench,
 compiled by hdlsim v3 under $CHESHIRE_RTL_HOME (pulp/chips/cheshire_v2/cheshire_v2_rtl.py):
 Cheshire main with its CVA6 at the head of pulp-v3, in the write-back D$ configuration. The
@@ -263,6 +267,9 @@ class CheshireChip(st.Component):
     def __init__(self, parent, name, parser, options):
 
         super().__init__(parent, name, options=options)
+
+        # The PulpOS port of the SoC (pulpos.cheshire_v2)
+        self.set_target_name('cheshire_v2')
 
         clock = Clock_domain(self, 'clock', frequency=CORE_FREQUENCY)
 

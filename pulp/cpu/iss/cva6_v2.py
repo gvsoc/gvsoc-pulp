@@ -84,6 +84,9 @@ class Cva6Event(IssModule):
             iss.isa.add_define('CONFIG_GVSOC_ISS_IRQ_DELAY', config.irq_delay)
         # An interrupt is taken on an instruction which reached the core, as at commit
         iss.isa.add_define('CONFIG_GVSOC_ISS_IRQ_AFTER_FETCH', 1)
+        # mtvec and stvec in vectored mode enter an interrupt at base + 4 * cause, the base
+        # aligned on 256 bytes in this mode (csr_regfile.sv)
+        iss.isa.add_define('CONFIG_GVSOC_ISS_IRQ_VECTORED', 256)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_CSR_LATENCY', config.csr_latency)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_CSR_FLUSH_STALL', config.csr_flush_stall)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_FDIVSQRT_D_CYCLES', config.fdivsqrt_d_cycles)
