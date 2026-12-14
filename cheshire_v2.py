@@ -18,19 +18,19 @@
 
 The Cheshire SoC (pulp-platform/cheshire 6c6dd5e, its default configuration, DefaultCfg,
 the one of its simulation testbench) on the io_v2 protocol, around the io_v2 CVA6 core
-(``Cva6V2``) with its I$ and its write-back D$:
+(``Cva6V2``) with its I$ and its write-back D$, and its LLC (axi_llc v0.3.0):
 
     0x0000_0000  debug ROM, 256 KB
     0x0100_0000  iDMA 0.6.4 (register front-end idma_reg64_2d, behind a 32-bit register bus)
     0x0200_0000  boot ROM, 256 KB (hw/bootrom/cheshire_bootrom.sv of the RTL)
     0x0204_0000  CLINT, on the 32768 Hz RTC
     0x0300_0000  Cheshire SoC registers (SCRATCH_2 bit 0 ends the simulation)
-    0x0300_1000  LLC configuration registers (a plain memory: the LLC is not modelled)
-    0x0300_2000  UART (ns16550, 32-bit registers, byte accesses)
+    0x0300_1000  LLC configuration registers
+    0x0300_2000  UART (ns16550, 32-bit registers, byte accesses, no scratch register)
     0x0400_0000  PLIC
-    0x1000_0000  SPM, 128 KB (the LLC, all in SPM mode as the boot ROM sets it), cached; uncached
-                 alias at 0x1400_0000
-    0x8000_0000  DRAM, 2 GB, cached
+    0x1000_0000  SPM, 128 KB: the ways of the LLC configured as SPM (all, as the boot ROM sets
+                 them), cached; uncached alias at 0x1400_0000
+    0x8000_0000  DRAM, 2 GB, cached, behind the LLC
 
 The loader starts the core at the entry point of the binary, as on the cva6tb board: the
 boot ROM, mapped, is not run (its PLATFORM_ROM path cannot reach the DRAM, its 32-bit value
@@ -48,9 +48,9 @@ testbench loads the binary through JTAG; soc/rtl_config selects its configuratio
 1 AXI-RT, 2 CLIC, 3 vCLIC).
 
 What the model leaves out of the RTL:
-- the LLC: its SPM is a plain memory in front of nothing, the DRAM is reached directly (as
-  through the bypass of the LLC, all SPM as the boot ROM leaves it) and writes to its
-  registers are kept and ignored; HW_FEATURES announces it, as on the RTL;
+- of the LLC, its data: the model (ips.pulp.axi_llc) has its tags, its registers, its SPM
+  ways and its flushes, while the DRAM and the SPM memories keep the data, which is always
+  current (unlike on the RTL, an SPM way turned cache and back keeps its content);
 - the I2C, SPI host, GPIO, serial link, VGA, USB and bus-error units, absent from
   HW_FEATURES;
 - of the CVA6 of Cheshire (cv64a6_imafdchxhclic_sv39_wb): the H, Zcb, Zicond and CLIC
@@ -59,8 +59,9 @@ What the model leaves out of the RTL:
 Timing: the core, its write-back D$ (std_nbdcache) and its I$ are those of the
 cva6tb_cheshire board, calibrated against the same CVA6 on its standalone testbench
 (tests/calibration/targets/cva6); the latencies of the SoC (DRAM through the bypass of the
-LLC, SPM, peripherals) are fitted on the Cheshire RTL (tests/calibration/targets/cheshire,
-which also lists what does not match yet).
+LLC, SPM, peripherals), the uncached stores and the flush write-backs of the D$, and the
+timing of the LLC in each of its configurations are fitted on the Cheshire RTL
+(tests/calibration/targets/cheshire).
 """
 
 try:
@@ -81,6 +82,7 @@ from memory.memory_v3 import MemoryV3Config
 from vp.clock_domain import Clock_domain
 import interco.router_v2 as router_v2
 from interco.router_v2 import RouterConfig, RouterMapping, KIND_BANDWIDTH
+from ips.pulp.axi_llc.axi_llc import AxiLlc, AxiLlcConfig
 from cache.std_dcache import StdDcache, StdDcacheConfig, StdDcacheRegion
 from cache.cache_v4 import Cache, CacheConfig
 import devices.uart.ns16550_v2 as ns16550_v2
@@ -121,7 +123,10 @@ LLC_SIZE = SPM_SIZE
 # register-bus bridge
 DRAM_LATENCY = 6
 SPM_LATENCY = 9
-PERIPH_LATENCY = 12
+PERIPH_LATENCY = 10
+# The SoC registers, the CLINT and the UART take longer than the other peripherals (LLC
+# registers, PLIC, iDMA)
+REGBUS_SLOW_LATENCY = 2
 # The I$ (cva6_icache): size, and the cycles a refill adds on top of the memory latency
 ICACHE_SIZE = 16384
 ICACHE_REFILL_LATENCY = 8
@@ -153,11 +158,16 @@ class Soc(st.Component):
             atomics=True, latency=0))
         dram = memory_v3.Memory(self, 'dram', config=MemoryV3Config(size=DRAM_SIZE,
             atomics=True, latency=0))
-        llc_regs = memory_v3.Memory(self, 'llc_regs', config=MemoryV3Config(size=0x1000,
-            latency=0))
+        # The LLC, in front of the DRAM and the SPM (its ways), which hold the data; all SPM
+        # as the boot ROM leaves it
+        llc = AxiLlc(self, 'llc', config=AxiLlcConfig(cached_base=DRAM_BASE, cached_size=DRAM_SIZE,
+            spm_base=SPM_BASE))
+        llc.o_DRAM(dram.i_INPUT())
+        llc.o_SPM(spm.i_INPUT())
         regs = CheshireRegs(self, 'regs', config=CheshireRegsConfig(rtc_freq=RTC_FREQUENCY,
             hw_features=HW_FEATURES, llc_size=LLC_SIZE))
-        uart = ns16550_v2.Ns16550V2(self, 'uart', offset_shift=2)
+        # obi_uart (behind apb_uart): no scratch register
+        uart = ns16550_v2.Ns16550V2(self, 'uart', offset_shift=2, scratch=False)
         clint = cpu.clint_v2.ClintV2(self, 'clint', frequency=RTC_FREQUENCY)
         plic = cpu.plic_v2.PlicV2(self, 'plic', ndev=1)
         # The iDMA of cheshire_idma_wrap: 2D, 64-bit AXI, 16 bursts in flight, MemSysDepth 8,
@@ -177,17 +187,23 @@ class Soc(st.Component):
         ico.o_MAP(idma.i_INPUT(), RouterMapping(base=IDMA_BASE, size=0x10000), name='idma')
         ico.o_MAP(bootrom.i_INPUT(), RouterMapping(base=BOOTROM_BASE, size=ROM_SIZE),
             name='bootrom')
-        ico.o_MAP(clint.i_INPUT(), RouterMapping(base=CLINT_BASE, size=0x40000), name='clint')
-        ico.o_MAP(regs.i_INPUT(), RouterMapping(base=REGS_BASE, size=0x1000), name='regs')
-        ico.o_MAP(llc_regs.i_INPUT(), RouterMapping(base=LLC_REGS_BASE, size=0x1000),
+        ico.o_MAP(clint.i_INPUT(), RouterMapping(base=CLINT_BASE, size=0x40000,
+            latency=REGBUS_SLOW_LATENCY), name='clint')
+        ico.o_MAP(regs.i_INPUT(), RouterMapping(base=REGS_BASE, size=0x1000,
+            latency=REGBUS_SLOW_LATENCY), name='regs')
+        ico.o_MAP(llc.i_REGS(), RouterMapping(base=LLC_REGS_BASE, size=0x1000),
             name='llc_regs')
-        ico.o_MAP(uart.i_INPUT(), RouterMapping(base=UART_BASE, size=0x1000), name='uart')
+        ico.o_MAP(uart.i_INPUT(), RouterMapping(base=UART_BASE, size=0x1000,
+            latency=REGBUS_SLOW_LATENCY), name='uart')
         ico.o_MAP(plic.i_INPUT(), RouterMapping(base=PLIC_BASE, size=0x4000000), name='plic')
         ico.o_MAP(spm_ico.i_INPUT(0), RouterMapping(base=SPM_BASE, size=SPM_SIZE), name='spm')
         ico.o_MAP(spm_ico.i_INPUT(1), RouterMapping(base=SPM_UNCACHED_BASE, size=SPM_SIZE),
             name='spm_uncached')
-        ico.o_MAP(dram.i_INPUT(), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE), name='dram')
-        spm_ico.o_MAP(spm.i_INPUT(), RouterMapping(base=0, size=SPM_SIZE), name='spm')
+        # The LLC takes absolute addresses, as on the RTL
+        ico.o_MAP(llc.i_INPUT(), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE, remove_base=False),
+            name='dram')
+        spm_ico.o_MAP(llc.i_SPM(), RouterMapping(base=0, size=SPM_SIZE, add_offset=SPM_BASE),
+            name='spm')
 
         # The LSU of pulp-v3, as on the cva6tb board: 2 loads in flight among the accesses,
         # a store stalls the core for the latency the D$ gives it, a fence waits for the
@@ -200,15 +216,21 @@ class Soc(st.Component):
 
         # The data side: the D$ of the CVA6 of Cheshire, std_nbdcache (write-back,
         # write-allocate, flushed and invalidated by every fence, fence.i and atomic), with the
-        # parameters calibrated on the cva6tb_cheshire board. The SPM and the DRAM are cached,
-        # the uncached SPM window is not, the rest is non-idempotent.
+        # parameters calibrated on the cva6tb_cheshire board, except those fitted on the
+        # Cheshire RTL: an uncached store 3 cycles in the store port, the bypass port with at
+        # most 6 writes in flight (MaxOutstandingStores - 1, the bypass arbiter of
+        # miss_handler.sv), an uncached load waiting for the responses of the writes before it,
+        # a flush 6 cycles per dirty line. The SPM and the DRAM are cached, the uncached SPM
+        # window is not, the rest is non-idempotent.
         dcache = StdDcache(self, 'dcache', config=StdDcacheConfig(
             cached_regions=[StdDcacheRegion(base=SPM_BASE, size=SPM_SIZE),
                 StdDcacheRegion(base=DRAM_BASE, size=DRAM_SIZE)],
             ni_regions=[StdDcacheRegion(base=0, size=SPM_BASE)],
             refill_latency=6, refill_save=2, miss_load_free_delay=2, writeback_latency=8,
             uncached_latency=6, ni_load_delay=2, store_commit_delay=3, alias_delay=2,
-            flush_writeback_cycles=5, store_mshr_replay=1, uncached_store_cycles=5, uncached_write_delay=1,
+            flush_writeback_cycles=4, store_mshr_replay=1,
+            uncached_store_cycles=3, uncached_max_outstanding=6, uncached_write_delay=1,
+            uncached_load_wait_write=True, uncached_write_resp=3,
             amo_latency=17, amo_accesses=2, lrsc_latency=13, sc_fail_latency=14))
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(ico.i_INPUT(0), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
