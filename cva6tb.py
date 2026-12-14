@@ -29,6 +29,10 @@ around the io_v2 CVA6 core of the cva6_v2 board, so that the same ELF runs on bo
 
 The RTL boots through a boot ROM that jumps to the DRAM; this board starts the core at the
 DRAM directly. The RTC timer and the CLIC are not modelled.
+
+Two configurations of the core, each a target: cva6tb, the one of cv64a6_imafdc_sv39
+(write-through D$, WtDcache), and cva6tb_cheshire (cva6tb_cheshire.py), the CVA6 of Cheshire,
+cv64a6_imafdchsclic_sv39_wb (write-back D$, StdDcache).
 """
 
 try:
@@ -49,6 +53,7 @@ from vp.clock_domain import Clock_domain
 import interco.router_v2 as router_v2
 from interco.router_v2 import RouterConfig, RouterMapping, KIND_BANDWIDTH
 from cache.wt_dcache import WtDcache, WtDcacheConfig, WtDcacheRegion
+from cache.std_dcache import StdDcache, StdDcacheConfig, StdDcacheRegion
 from cache.cache_v4 import Cache, CacheConfig
 import cpu.clint_v2
 import cpu.plic_v2
@@ -75,13 +80,15 @@ PERIPH_LATENCY = 2
 # The I$ (cva6_icache): size, and the cycles a refill adds on top of the memory latency
 ICACHE_SIZE = 16384
 ICACHE_REFILL_LATENCY = 10
+# The same through the AXI wrapper of std_cache_subsystem (cva6_icache_axi_wrapper, Cheshire)
+ICACHE_REFILL_LATENCY_STD = 8
 # Cycles of a flush (fence.i): one set invalidated per cycle
 ICACHE_FLUSH_CYCLES = 256
 
 
 class Soc(st.Component):
 
-    def __init__(self, parent, name, parser):
+    def __init__(self, parent, name, parser, cheshire=False):
         super().__init__(parent, name)
 
         _ = TargetParameter(
@@ -121,23 +128,8 @@ class Soc(st.Component):
             remove_base=True), name='dram_alias')
         dram_ico.o_MAP(dram.i_INPUT(), RouterMapping(base=0, size=DRAM_SIZE), name='dram')
 
-        # The data side: the D$ of the core (pulp-v3 cv64a6_imafdc_sv39, wt_dcache) and the
-        # latency of the memories behind it.
-        dcache = WtDcache(self, 'dcache', config=WtDcacheConfig(
-            cached_regions=[WtDcacheRegion(base=DRAM_BASE, size=0x40000000),
-                WtDcacheRegion(base=SPM_BASE, size=SPM_SIZE)],
-            ni_regions=[WtDcacheRegion(base=0, size=0x20000000)],
-            # Calibrated against the RTL (tests/calibration/targets/cva6, groups dcache,
-            # dmiss, mem, lsu, system): with DRAM_LATENCY, a miss is 35 cycles to its user,
-            # 4 writes in flight take 35 cycles, an atomic 70-85; a write carries one aligned
-            # chunk of the dirty bytes of its word (Embench statemate). An atomic goes through
-            # the atomics filter in front of the memory: an AMO reads then writes the word,
-            # two accesses (amo_accesses), an lr or an sc one; it answers an sc without a
-            # reservation itself (sc_fail_latency).
-            refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
-            alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=17,
-            amo_accesses=2, lrsc_latency=13, sc_fail_latency=14, write_chunks=True,
-            ni_write_latency=6))
+        # The data side: the D$ of the core and the latency of the memories behind it
+        dcache = self.std_dcache() if cheshire else self.wt_dcache()
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(dram_ico.i_INPUT(2), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=True, latency=DRAM_LATENCY), name='dram')
@@ -152,11 +144,12 @@ class Soc(st.Component):
 
         # The LSU of pulp-v3: 2 loads in flight (NrLoadBufEntries) among the accesses, a
         # store stalls the core for the latency the D$ gives it (store buffer full), a fence
-        # waits for the stores and flushes the pipeline, no write-after-write stall
+        # waits for the stores and flushes the pipeline, no write-after-write stall. The I$ of
+        # std_cache_subsystem (Cheshire) leaves a killed miss outstanding.
         host = Cva6V2(self, 'host', config=Cva6V2Config(isa=isa, boot_addr=DRAM_BASE,
             htif=False, lsu_outstanding=4, lsu_outstanding_loads=2,
             lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True,
-            lsu_dcache_csr=0x7C1))
+            lsu_dcache_csr=0x7C1, icache_outstanding_kill=cheshire))
 
         loader = loader_v2.ElfLoader(self, 'loader', binary=None)
 
@@ -167,7 +160,8 @@ class Soc(st.Component):
         # lines, random replacement once the set is full), refilled from the memories with
         # their latency, flushed by fence.i
         icache = Cache(self, 'icache', config=CacheConfig(size=ICACHE_SIZE, line_size=16,
-            ways=4, refill_latency=ICACHE_REFILL_LATENCY, refill_free_way_first=True,
+            ways=4, refill_latency=ICACHE_REFILL_LATENCY_STD if cheshire else
+            ICACHE_REFILL_LATENCY, refill_free_way_first=True,
             flush_cycles=ICACHE_FLUSH_CYCLES))
         ibus = router_v2.Router(self, 'ibus', config=RouterConfig(kind=KIND_BANDWIDTH))
         ibus.o_MAP(dram_ico.i_INPUT(4), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
@@ -194,6 +188,42 @@ class Soc(st.Component):
         self.loader = loader
         self.register_binary_handler(self.handle_binary)
 
+    def wt_dcache(self):
+        """The D$ of pulp-v3 cv64a6_imafdc_sv39: wt_dcache, with the store buffer of the LSU"""
+        return WtDcache(self, 'dcache', config=WtDcacheConfig(
+            cached_regions=[WtDcacheRegion(base=DRAM_BASE, size=0x40000000),
+                WtDcacheRegion(base=SPM_BASE, size=SPM_SIZE)],
+            ni_regions=[WtDcacheRegion(base=0, size=0x20000000)],
+            # Calibrated against the RTL (tests/calibration/targets/cva6, groups dcache,
+            # dmiss, mem, lsu, system): with DRAM_LATENCY, a miss is 35 cycles to its user,
+            # 4 writes in flight take 35 cycles, an atomic 70-85; a write carries one aligned
+            # chunk of the dirty bytes of its word (Embench statemate). An atomic goes through
+            # the atomics filter in front of the memory: an AMO reads then writes the word,
+            # two accesses (amo_accesses), an lr or an sc one; it answers an sc without a
+            # reservation itself (sc_fail_latency).
+            refill_latency=8, uncached_latency=7, ni_load_delay=2, store_commit_delay=3,
+            alias_delay=2, write_latency=9, write_tx_turnaround=2, amo_latency=17,
+            amo_accesses=2, lrsc_latency=13, sc_fail_latency=14, write_chunks=True,
+            ni_write_latency=6))
+
+    def std_dcache(self):
+        """The D$ of cv64a6_imafdchsclic_sv39_wb, the CVA6 of Cheshire: std_nbdcache
+        (write-back, write-allocate, flushed by every fence, fence.i and atomic, which also
+        invalidates it), with the store buffer of the LSU"""
+        return StdDcache(self, 'dcache', config=StdDcacheConfig(
+            cached_regions=[StdDcacheRegion(base=DRAM_BASE, size=0x40000000),
+                StdDcacheRegion(base=SPM_BASE, size=SPM_SIZE)],
+            ni_regions=[StdDcacheRegion(base=0, size=0x20000000)],
+            # Calibrated against the RTL (tests/calibration/targets/cva6, cva6tb_cheshire,
+            # groups dcache, dmiss, wbdcache, mem, lsu, atomics, system, irq): with
+            # DRAM_LATENCY, a clean miss is 35 cycles to its user like on wt_dcache, a dirty
+            # victim adds its write round trip, a store hit takes 3 cycles in the store port,
+            # a flush 2 cycles per set and 7 per dirty line, an atomic the flush then 66
+            refill_latency=6, refill_save=2, miss_load_free_delay=2, writeback_latency=8, uncached_latency=6,
+            ni_load_delay=2, store_commit_delay=3, alias_delay=2, flush_writeback_cycles=5,
+            uncached_store_cycles=5, uncached_write_delay=1, amo_latency=17, amo_accesses=2,
+            lrsc_latency=13, sc_fail_latency=14))
+
     @override
     def configure(self) -> None:
         binary = self.get_parameter('binary')
@@ -206,6 +236,9 @@ class Soc(st.Component):
 
 class Cva6tbChip(st.Component):
 
+    # The configuration of the core: cv64a6_imafdc_sv39, or the CVA6 of Cheshire
+    cheshire = False
+
     def __init__(self, parent, name, parser, options):
 
         super().__init__(parent, name, options=options)
@@ -215,7 +248,7 @@ class Cva6tbChip(st.Component):
 
         clock = Clock_domain(self, 'clock', frequency=CORE_FREQUENCY)
 
-        soc = Soc(self, 'soc', parser)
+        soc = Soc(self, 'soc', parser, cheshire=self.cheshire)
 
         self.bind(clock, 'out', soc, 'clock')
 
@@ -232,13 +265,16 @@ class Target(gvsoc.Target):
     gapy_description = "CVA6 standalone testbench board (pulp-platform/cva6 test/)"
     model = Cva6tbChip
     name = "cva6tb"
+    # The configuration the RTL testbench is built with (CVA6_CONFIG of its Makefile), None
+    # for its default one
+    rtl_config = None
 
     def __init__(self, parser, options=None, name=None):
-        super().__init__(parser, options, model=Cva6tbChip, name=name)
+        super().__init__(parser, options, model=type(self).model, name=name)
 
         if _is_rtl(self.args):
             from pulp.cva6tb.cva6tb_rtl import Cva6tbRtlRunner
-            self.register_runner('rtl', Cva6tbRtlRunner(self))
+            self.register_runner('rtl', Cva6tbRtlRunner(self, type(self).rtl_config))
 
     # With --platform rtl, the simulation is the testbench of the RTL, an
     # external process (pulp/cva6tb/cva6tb_rtl.py): commands go to the

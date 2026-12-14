@@ -57,6 +57,8 @@ class Cva6Frontend(IssModule):
         iss.isa.add_define('CONFIG_GVSOC_CVA6_WRONG_PATH_KILL', self.config.wrong_path_kill)
         iss.isa.add_define('CONFIG_GVSOC_CVA6_WRONG_PATH_RESTART',
             self.config.wrong_path_restart)
+        iss.isa.add_define('CONFIG_GVSOC_CVA6_ICACHE_OUTSTANDING_KILL',
+            int(self.config.icache_outstanding_kill))
         iss.isa.add_include('<cpu/iss_v2/include/cores/cva6/frontend.hpp>')
         iss.add_sources([
             'cpu/iss_v2/src/prefetch/prefetch_single_line.cpp',

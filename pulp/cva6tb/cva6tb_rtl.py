@@ -43,8 +43,11 @@ class Cva6tbRtlRunner(gvrun.runner.Runner):
     time and the [CON] tag the testbench adds; the run fails unless the
     program ends with status 0."""
 
-    def __init__(self, target):
+    def __init__(self, target, config=None):
         self.target = target
+        # The configuration of the testbench (CVA6_CONFIG of its Makefile), None for its
+        # default one
+        self.config = config
 
     def run(self, args):
         home = os.environ.get('CVA6_RTL_HOME')
@@ -66,6 +69,8 @@ class Cva6tbRtlRunner(gvrun.runner.Runner):
 
         command = ['make', '-s', '-C', home, 'run', f'SIM={rtl_simulator()}', f'HEX={image}',
                    f'RUN_DIR={work_dir}']
+        if self.config is not None:
+            command.append(f'CVA6_CONFIG={self.config}')
         passed = False
         with subprocess.Popen(command, cwd=work_dir, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, errors='replace') as process:

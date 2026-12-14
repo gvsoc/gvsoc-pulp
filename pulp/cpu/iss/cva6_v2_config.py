@@ -88,6 +88,12 @@ class Cva6V2Config(Cva6Config):
         "fetch timeline has the cycles instructions can be dispatched, the I$ is asked for them "
         "a few cycles earlier, which this window includes."
     ))
+    icache_outstanding_kill: bool = cfg_field(default=False, dump=True, desc=(
+        "True for an I$ which leaves a killed miss outstanding (SupportOutstandingKillReq: "
+        "the I$ of std_cache_subsystem, whose AXI wrapper drops the stale refill): a miss "
+        "killed on the wrong path no longer holds the fetch of the right path. False for the "
+        "I$ of wt_cache_subsystem, which waits for the refill of a killed miss (KILL_MISS)."
+    ))
     wrong_path_restart: int = cfg_field(default=1, dump=True, desc=(
         "Cycles between the I$ getting free after a miss killed on the wrong path and the "
         "fetch of the right path."

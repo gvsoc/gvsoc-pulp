@@ -448,7 +448,9 @@ int64_t Cva6Frontend::wrong_path_fetch(iss_reg_t pc, iss_reg_t word, int64_t cyc
                     this->nb_wrong_path_misses++;
                     this->trace.msg(vp::Trace::LEVEL_DEBUG, "Wrong-path I$ miss killed (pc: "
                         "0x%lx, cycle: %ld, refill: %ld)\n", addr, cycle, latency);
-                    return cycle + latency;
+                    // An I$ leaving the killed miss outstanding is free at once, else it
+                    // waits for its refill
+                    return CONFIG_GVSOC_CVA6_ICACHE_OUTSTANDING_KILL ? -1 : cycle + latency;
                 }
 
                 // The refill returns before the redirect: the line is there and fetch goes on

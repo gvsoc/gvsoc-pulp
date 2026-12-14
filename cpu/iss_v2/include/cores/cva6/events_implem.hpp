@@ -110,6 +110,20 @@ inline bool Cva6Events::event_insn_issue_blocked(iss_insn_t *insn)
     {
         return cycles < this->fpu_free;
     }
+    if (latency == CVA6_LAT_CSR)
+    {
+        // The CSR access is done at commit (csr_buffer.sv): a read of a counter (cycle,
+        // instret, mcycle, minstret) gives the cycle at which every older instruction has
+        // committed, the loads in flight and the long operations included
+        unsigned int csr = insn->opcode >> 20;
+        if ((csr & ~0x2) == 0xC00 || (csr & ~0x2) == 0xB00)
+        {
+            if (this->event_irq_deferred())
+            {
+                return true;
+            }
+        }
+    }
     return cycles < this->flu_free;
 }
 
