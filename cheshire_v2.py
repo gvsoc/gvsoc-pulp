@@ -37,6 +37,12 @@ boot ROM, mapped, is not run (its PLATFORM_ROM path cannot reach the DRAM, its 3
 being sign-extended, and its passive boot waits for SCRATCH_2, which also ends the
 simulation). PLATFORM_ROM reads as the entry point.
 
+With --platform rtl, the binary runs instead on the Cheshire RTL with its simulation testbench,
+compiled by hdlsim v3 under $CHESHIRE_RTL_HOME (pulp/chips/cheshire_v2/cheshire_v2_rtl.py):
+Cheshire main with its CVA6 at the head of pulp-v3, in the write-back D$ configuration. The
+testbench loads the binary through JTAG; soc/rtl_config selects its configuration (0 default,
+1 AXI-RT, 2 CLIC, 3 vCLIC).
+
 What the model leaves out of the RTL:
 - the LLC: its SPM is a plain memory in front of nothing, the DRAM is reached directly and
   writes to its registers are kept and ignored; HW_FEATURES announces it, as on the RTL;
@@ -53,6 +59,7 @@ try:
 except ImportError:
     from typing_extensions import override  # Python 3.10–3.11
 
+import gvrun.target
 import gvsoc.runner
 import gvsoc.systree as st
 from pulp.cpu.iss.cva6_v2 import Cva6V2
@@ -118,6 +125,12 @@ class Soc(st.Component):
         _ = TargetParameter(
             self, name='binary', value=None, description='Binary to be loaded and started',
             cast=str
+        )
+        # The testbench configuration on the RTL platform (SelectedCfg of tb_cheshire_pkg:
+        # 0 default, 1 AXI-RT, 2 CLIC, 3 vCLIC); not used by the model
+        _ = TargetParameter(
+            self, name='rtl_config', value=0, description='Testbench configuration of the RTL '
+            'platform (0 default, 1 AXI-RT, 2 CLIC, 3 vCLIC)', cast=int
         )
 
         debug_rom = memory_v3.Memory(self, 'debug_rom', config=MemoryV3Config(size=ROM_SIZE,
@@ -258,6 +271,10 @@ class CheshireChip(st.Component):
         self.bind(clock, 'out', soc, 'clock')
 
 
+def _is_rtl(args) -> bool:
+    return args is not None and getattr(args, 'platform', None) == 'rtl'
+
+
 class Target(gvsoc.runner.Target):
     # Every component is configured from the compiled platform tree
     json_config = False
@@ -268,3 +285,30 @@ class Target(gvsoc.runner.Target):
 
     def __init__(self, parser, options=None, name=None):
         super().__init__(parser, options, model=CheshireChip, name=name)
+
+        if _is_rtl(self.args):
+            from pulp.chips.cheshire_v2.cheshire_v2_rtl import CheshireV2RtlRunner
+            self.register_runner('rtl', CheshireV2RtlRunner(self))
+
+    # With --platform rtl, the simulation is the testbench of the RTL, an
+    # external process (pulp/chips/cheshire_v2/cheshire_v2_rtl.py): commands go
+    # to the registered runner rather than to the GVSoC engine.
+
+    def run(self, args=None):
+        if _is_rtl(args if args is not None else getattr(self, 'args', None)):
+            return gvrun.target.Target.run(self, args)
+        if args is None:
+            return super().run()
+        return super().run(args)
+
+    def generate_all(self, path):
+        # (what the GVSoC engine reads)
+        if not _is_rtl(getattr(self, 'args', None)):
+            super().generate_all(path)
+
+    def handle_command(self, command, args=None):
+        if _is_rtl(args if args is not None else getattr(self, 'args', None)):
+            return gvrun.target.Target.handle_command(self, command, args)
+        if args is None:
+            return super().handle_command(command)
+        return super().handle_command(command, args)

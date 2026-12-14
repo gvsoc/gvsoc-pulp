@@ -1,2 +1,5 @@
+# On the model only: the binary starts at its entry point, as the model's
+# loader does (the RTL platform runs Cheshire's own tests, tests/cheshire)
 targets:
   cheshire_v2:
+    platforms: [gvsoc]
