@@ -16,6 +16,8 @@
 
 import gvsoc.systree
 from config_tree import Config, cfg_field
+from vp.power_config import PowerSourceConfig
+from pulp.chips.soft_hier_old.power_models import logic_power_sources, power_source_config
 
 
 class SnitchDmaConfig(Config):
@@ -29,6 +31,10 @@ class SnitchDmaConfig(Config):
     loc_base: int = cfg_field(default=0, fmt="hex", dump=True, desc="Base address of the local area")
     loc_size: int = cfg_field(default=0, fmt="hex", dump=True, desc="Size of the local area")
     tcdm_width: int = cfg_field(default=0, dump=True, desc="Width of the local interconnect, in bytes")
+    background_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    transfer_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    burst_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    byte_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
 
 
 class SnitchDma(gvsoc.systree.Component):
@@ -60,11 +66,22 @@ class SnitchDma(gvsoc.systree.Component):
             burst_queue_size: int=8,
             loc_base: int=0,
             loc_size: int=0,
-            tcdm_width: int=0):
+            tcdm_width: int=0,
+            data_width_bits: int=512,
+            tech_node: str='5nm', power_profile: str='constant', power_estimate_scale: float=1.0):
 
         super().__init__(parent, name, config=SnitchDmaConfig(
             transfer_queue_size=transfer_queue_size, burst_queue_size=burst_queue_size,
             loc_base=loc_base, loc_size=loc_size, tcdm_width=int(tcdm_width)))
+
+        config = self.get_config()
+        sources = logic_power_sources('idma', tech_node=tech_node, profile=power_profile,
+            estimate_scale=power_estimate_scale, outstanding=transfer_queue_size, data_width_bits=data_width_bits)
+        config.background_power = power_source_config('background', sources['background'])
+        config.transfer_power = power_source_config('transfer', sources['transfer'])
+        config.burst_power = power_source_config('burst', sources['burst'])
+        config.byte_power = power_source_config('byte', sources['byte'])
+
 
         self.add_sources([
             'pulp/chips/soft_hier_old/idma/snitch_dma.cpp',
