@@ -45,13 +45,11 @@ Without `SOFTHIER_ARCH_FILE` the board uses its original preset. Rebuild
 after changing the architecture. The legacy `--power-profile` option checks
 the selected profile against the compiled variant. Enable an installed
 thermal plugin separately with `--thermal=NAME --thermal-config=FILE`.
-Both profiles work with or without a solver. The board exposes a dormant
-thermal component and a `get_power_inventory()` method for the fast core.
-The latter supplies the resolved architecture, its source file, the power
-model module and the per-cluster domain descriptions. A consumer can
-substitute the cluster name and the one-based mesh coordinates into
-each domain path. A four-by-four grid with five cores per cluster, four
-Spatz units per cluster and one shared DMA has 304 disjoint domains.
+Both profiles work with or without a solver. The board's dormant thermal
+component starts exchanging samples only when requested. The
+[3D-ICE example](../thermal/README.md) uses the same architecture to
+generate a domain mapping, floorplan and stack. The generator supports
+fast cores and separate scalar and Spatz domains.
 
 ## Expanded logic models (version 2)
 

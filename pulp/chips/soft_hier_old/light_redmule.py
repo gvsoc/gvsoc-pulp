@@ -22,6 +22,7 @@ from config_tree import Config, cfg_field
 from vp.power_config import PowerSourceConfig
 from pulp.chips.soft_hier_old.power_models import (
     light_redmule_power_source,
+    redmule_area_kge,
     power_source_config,
     validate_power_profile,
 )
@@ -83,7 +84,7 @@ class LightRedmule(gvsoc.systree.Component):
         self.LOCAL_BUFFER_N    = tcdm_bank_width * tcdm_bank_number // elem_size;
         self.LOCAL_BUFFER_W    = ce_width * (ce_pipe + 1);
         self.num_mac_per_tile  = self.LOCAL_BUFFER_H * self.LOCAL_BUFFER_W * self.LOCAL_BUFFER_N;
-        self.redmule_kge       = 100 + ce_height * ce_width * 8.59
+        self.redmule_kge       = redmule_area_kge(ce_height, ce_width)
 
         config.power.gemm_tile_energy = power_source_config('gemm_tile_energy',
             light_redmule_power_source(

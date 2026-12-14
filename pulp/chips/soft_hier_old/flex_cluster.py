@@ -17,7 +17,6 @@
 # Author: Chi Zhang <chizhang@ethz.ch>
 
 import importlib.util
-import inspect
 import math
 import os
 
@@ -57,8 +56,7 @@ class FlexClusterSystem(gvsoc.systree.Component):
         # Configuration #
         #################
 
-        # The co-simulation provider selects an immutable run-local architecture
-        # without overwriting the tracked default preset or installed generators.
+        # Allow the SDK to select a preset without changing installed generators.
         architecture_file = os.environ.get('SOFTHIER_ARCH_FILE')
         if architecture_file:
             spec = importlib.util.spec_from_file_location('softhier_run_arch', architecture_file)
@@ -70,7 +68,6 @@ class FlexClusterSystem(gvsoc.systree.Component):
         else:
             arch = FlexClusterArch()
         self.arch = arch
-        self.arch_file = os.path.abspath(architecture_file or inspect.getfile(FlexClusterArch))
         num_clusters    = arch.num_cluster_x * arch.num_cluster_y
         noc_outstanding = (arch.num_cluster_x + arch.num_cluster_y) + arch.noc_outstanding
         num_hbm_ctrl_x  = arch.num_cluster_x // arch.num_node_per_ctrl
@@ -389,15 +386,15 @@ class FlexClusterBoard(gvsoc.systree.Component):
                                  description='ELF file to run').get_value()
         flex_cluster_system = FlexClusterSystem(self, 'chip', parser, binary)
         self.arch = flex_cluster_system.arch
-        self.arch_file = flex_cluster_system.arch_file
         thermal = ThermalModel(self, 'thermal')
         clock.o_CLOCK(thermal.i_CLOCK())
 
         self.bind(clock, 'out', flex_cluster_system, 'clock')
 
-    def get_power_inventory(self):
-        """Expose exactly the architecture and model set used by this board."""
-        return self.arch, self.arch_file, power_models, power_models.cluster_power_domains(self.arch)
+    def prepare_3dice(self, *, work_dir, interval_ps):
+        """Generate inputs only when the user selects the target's 3D-ICE example."""
+        from pulp.chips.soft_hier_old.thermal import prepare
+        return prepare(self.arch, work_dir=work_dir, interval_ps=interval_ps)
 
 
 class Target(gvsoc.runner.Target):

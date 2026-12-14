@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """SoftHier activity groups and power-domain inventory, independent of an SDK."""
 
+import json
 from pathlib import Path
+import tempfile
 import sys
 from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pulp.chips.soft_hier_old import power_models as power
+from pulp.chips.soft_hier_old import power_models as power, thermal
 
 
 class SoftHierPowerTests(unittest.TestCase):
@@ -50,6 +52,24 @@ class SoftHierPowerTests(unittest.TestCase):
         self.arch.spatz_attaced_core_list = [0, 0]
         with self.assertRaises(ValueError):
             power.cluster_power_domains(self.arch)
+
+    def test_thermal_inputs(self):
+        self.arch.tech_node = '5nm'
+        self.arch.redmule_ce_height, self.arch.redmule_ce_width = 64, 32
+        self.arch.num_cluster_x, self.arch.num_cluster_y = 3, 2
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            config = thermal.prepare(self.arch, work_dir=run, interval_ps=5000000)
+            self.assertEqual(json.loads((run / 'mapping.json').read_text()), config)
+            self.assertIn('step 5e-07, slot 5e-06', (run / config['stack']).read_text())
+            regions = config['regions']
+            self.assertEqual(len(regions), 3 * 2 * 19)
+            self.assertEqual(regions['LOGIC.c5_sync_bus_ni']['path'], '/chip/sync_bus/ni_3_2')
+            self.assertEqual(regions['LOGIC.c1_spatz0']['path'], '/chip/cluster_1/pe0/ara')
+            self.assertTrue(all(r['voltage_v'] == 0.7 for r in regions.values()))
+            lines = (run / 'clusters.flp').read_text().splitlines()
+            names = {'LOGIC.' + line.split()[0] for line in lines if line.endswith(' :')}
+            self.assertEqual(set(regions), names)
 
     def test_scalar_groups(self):
         sources = power.core_power_sources(tech_node='5nm', profile='constant')

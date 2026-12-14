@@ -114,6 +114,11 @@ def _profiled_leakage_values(
     return values
 
 
+def redmule_area_kge(ce_height, ce_width):
+    """Shared RedMulE gate estimate for leakage and placement."""
+    return 100 + ce_height * ce_width * 8.59
+
+
 def light_redmule_power_source(
     *,
     num_tile_mac: int,
