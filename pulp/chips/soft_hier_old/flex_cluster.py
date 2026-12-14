@@ -16,12 +16,18 @@
 
 # Author: Chi Zhang <chizhang@ethz.ch>
 
+import importlib.util
+import inspect
+import math
+import os
+
+from gvrun.parameter import BuildParameter, TargetParameter, get_cmdline_parameter_value
+from thermal.thermal_model import ThermalModel
 import gvsoc.runner
 import cpu.iss.riscv as iss
 from pulp.chips.soft_hier_old.memory import Memory
 import interco.router as router
 from vp.clock_domain import Clock_domain
-import interco.router as router
 import utils.loader.loader
 import gvsoc.systree
 from pulp.chips.soft_hier_old.cluster_unit import ClusterUnit, ClusterArch
@@ -29,9 +35,8 @@ from pulp.chips.soft_hier_old.ctrl_registers import CtrlRegisters
 from pulp.chips.soft_hier_old.flex_cluster_arch import FlexClusterArch
 from pulp.chips.soft_hier_old.flex_mesh_noc import FlexMeshNoC
 from pulp.chips.soft_hier_old.hbm_ctrl import hbm_ctrl
-from pulp.chips.soft_hier_old.power_models import SUPPORTED_POWER_PROFILES
+from pulp.chips.soft_hier_old import power_models
 import memory.dramsys
-import math
 
 GAPY_TARGET = True
 
@@ -45,21 +50,33 @@ def is_power_of_two(name, value):
 
 class FlexClusterSystem(gvsoc.systree.Component):
 
-    def __init__(self, parent, name, parser):
+    def __init__(self, parent, name, parser, binary):
         super().__init__(parent, name)
 
         #################
         # Configuration #
         #################
 
-        arch            = FlexClusterArch()
+        # The co-simulation provider selects an immutable run-local architecture
+        # without overwriting the tracked default preset or installed generators.
+        architecture_file = os.environ.get('SOFTHIER_ARCH_FILE')
+        if architecture_file:
+            spec = importlib.util.spec_from_file_location('softhier_run_arch', architecture_file)
+            if spec is None or spec.loader is None:
+                raise ValueError(f'Expected a Python SoftHier architecture file, got {architecture_file}')
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            arch = module.FlexClusterArch()
+        else:
+            arch = FlexClusterArch()
+        self.arch = arch
+        self.arch_file = os.path.abspath(architecture_file or inspect.getfile(FlexClusterArch))
         num_clusters    = arch.num_cluster_x * arch.num_cluster_y
         noc_outstanding = (arch.num_cluster_x + arch.num_cluster_y) + arch.noc_outstanding
         num_hbm_ctrl_x  = arch.num_cluster_x // arch.num_node_per_ctrl
         num_hbm_ctrl_y  = arch.num_cluster_y // arch.num_node_per_ctrl
 
         # Get Binary
-        binary = None
         preload_binary = None
         has_preload_binary = 0
         core_model = None
@@ -68,10 +85,9 @@ class FlexClusterSystem(gvsoc.systree.Component):
             parser.add_argument("--preload", type=str, help="Path to the HBM preload binary file")
             parser.add_argument("--core-model", choices=["fast", "accurate"],
                 help="SoftHier legacy core model to use")
-            parser.add_argument("--power-profile", choices=SUPPORTED_POWER_PROFILES,
-                help="Component leakage model profile")
+            parser.add_argument("--power-profile", choices=power_models.SUPPORTED_POWER_PROFILES,
+                help="Check the compiled :power_profile=... target selection")
             [args, otherArgs] = parser.parse_known_args()
-            binary = args.binary
             preload_binary = args.preload
             core_model = args.core_model
             power_profile = args.power_profile
@@ -91,8 +107,20 @@ class FlexClusterSystem(gvsoc.systree.Component):
         if not hasattr(arch, 'tech_node'): arch.tech_node = "5nm"
         if not hasattr(arch, 'core_model'): arch.core_model = "fast"
         if not hasattr(arch, 'power_profile'): arch.power_profile = "constant"
-        if core_model is not None: arch.core_model = core_model
-        if power_profile is not None: arch.power_profile = power_profile
+        if not hasattr(arch, 'power_estimate_scale'): arch.power_estimate_scale = 1.0
+        # These choices change the compiled platform tree. A launch-only
+        # override must never silently disagree with the compiled tables.
+        for field, override, choices in (
+                ('power_profile', power_profile, power_models.SUPPORTED_POWER_PROFILES),
+                ('core_model', core_model, ('fast', 'accurate'))):
+            value = BuildParameter(parent, name=field, value=getattr(arch, field),
+                cast=str, allowed_values=list(choices),
+                description=f'SoftHier {field} used to build the platform').get_value()
+            if get_cmdline_parameter_value(field) is not None or (
+                    override is not None and value != override):
+                raise ValueError(f'Select {field} at build and run time with '
+                                 f'--target=pulp.chips.soft_hier_old.flex_cluster:{field}={override or value}')
+            setattr(arch, field, value)
 
         #############
         # Assertion #
@@ -161,7 +189,8 @@ class FlexClusterSystem(gvsoc.systree.Component):
                                         multi_idma_enable   =   arch.multi_idma_enable,
                                         core_model          =   arch.core_model,
                                         tech_node           =   arch.tech_node,
-                                        power_profile       =   arch.power_profile)
+                                        power_profile       =   arch.power_profile,
+                                        power_estimate_scale = arch.power_estimate_scale)
             cluster_list.append(ClusterUnit(self,f'cluster_{cluster_id}', cluster_arch, binary))
             pass
 
@@ -173,6 +202,7 @@ class FlexClusterSystem(gvsoc.systree.Component):
 
         #Synchronization bus
         sync_bus = FlexMeshNoC(self, 'sync_bus', width=4,
+                tech_node=arch.tech_node, power_profile=arch.power_profile, power_estimate_scale=arch.power_estimate_scale,
                 nb_x_clusters=arch.num_cluster_x, nb_y_clusters=arch.num_cluster_y,
                 ni_outstanding_reqs=noc_outstanding, router_input_queue_size=noc_outstanding * num_clusters, atomics=1, collective=1)
 
@@ -224,6 +254,7 @@ class FlexClusterSystem(gvsoc.systree.Component):
 
         #NoC
         data_noc = FlexMeshNoC(self, 'data_noc', width=arch.noc_link_width/8,
+                tech_node=arch.tech_node, power_profile=arch.power_profile, power_estimate_scale=arch.power_estimate_scale,
                 nb_x_clusters=arch.num_cluster_x, nb_y_clusters=arch.num_cluster_y,
                 ni_outstanding_reqs=noc_outstanding, router_input_queue_size=noc_outstanding * num_clusters, collective=1,
                 edge_node_alias=arch.hbm_node_aliase, edge_node_alias_start_bit=arch.hbm_node_aliase_start_bit)
@@ -354,15 +385,26 @@ class FlexClusterBoard(gvsoc.systree.Component):
 
         clock = Clock_domain(self, 'clock', frequency=1000000000)
 
-        flex_cluster_system = FlexClusterSystem(self, 'chip', parser)
+        binary = TargetParameter(self, name='binary', value=None, cast=str,
+                                 description='ELF file to run').get_value()
+        flex_cluster_system = FlexClusterSystem(self, 'chip', parser, binary)
+        self.arch = flex_cluster_system.arch
+        self.arch_file = flex_cluster_system.arch_file
+        thermal = ThermalModel(self, 'thermal')
+        clock.o_CLOCK(thermal.i_CLOCK())
 
         self.bind(clock, 'out', flex_cluster_system, 'clock')
 
+    def get_power_inventory(self):
+        """Expose exactly the architecture and model set used by this board."""
+        return self.arch, self.arch_file, power_models, power_models.cluster_power_domains(self.arch)
+
+
 class Target(gvsoc.runner.Target):
 
-    def __init__(self, parser, options):
+    def __init__(self, parser, options=None, name=None):
         super(Target, self).__init__(parser, options,
-            model=FlexClusterBoard, description="Flex Cluster virtual board")
+            name=name, model=FlexClusterBoard, description="Flex Cluster virtual board")
 
         # Legacy SoftHier verbose runs need VP_TRACE_ACTIVE but trip the debug
         # LSU memcheck path on split misaligned scalar loads. The runner turns
@@ -375,9 +417,3 @@ class Target(gvsoc.runner.Target):
                 }
             }
         })
-        self.runner.full_config.set(
-            "target/gvsoc/launchers/debug",
-            "gvsoc_launcher_profile"
-        )
-        self.runner.full_config.set("target/gvsoc/debug-mode", False)
-        self.runner.full_config.set("target/gvsoc/profile-mode", True)

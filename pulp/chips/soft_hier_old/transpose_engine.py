@@ -18,6 +18,8 @@
 
 import gvsoc.systree
 from config_tree import Config, cfg_field
+from vp.power_config import PowerSourceConfig
+from pulp.chips.soft_hier_old.power_models import logic_power_sources, power_source_config
 
 
 class TransposeEngineConfig(Config):
@@ -27,6 +29,9 @@ class TransposeEngineConfig(Config):
     tcdm_bank_number: int = cfg_field(default=0, dump=True, desc="Number of TCDM banks")
     queue_depth: int = cfg_field(default=16, dump=True, desc="Depth of the request queue")
     buffer_dim: int = cfg_field(default=32, dump=True, desc="Dimension of the transpose buffer")
+    background_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    operation_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    byte_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
 
 
 class TransposeEngine(gvsoc.systree.Component):
@@ -37,11 +42,20 @@ class TransposeEngine(gvsoc.systree.Component):
                 tcdm_bank_width: int,
                 tcdm_bank_number: int,
                 queue_depth: int=16,
-                buffer_dim: int=32):
+                buffer_dim: int=32,
+            tech_node: str='5nm', power_profile: str='constant', power_estimate_scale: float=1.0):
 
         super().__init__(parent, name, config=TransposeEngineConfig(
             tcdm_bank_width=int(tcdm_bank_width), tcdm_bank_number=int(tcdm_bank_number),
             queue_depth=int(queue_depth), buffer_dim=int(buffer_dim)))
+
+        config = self.get_config()
+        sources = logic_power_sources('transpose', tech_node=tech_node, profile=power_profile,
+            estimate_scale=power_estimate_scale, buffer_bytes=tcdm_bank_width * tcdm_bank_number)
+        config.background_power = power_source_config('background', sources['background'])
+        config.operation_power = power_source_config('operation', sources['operation'])
+        config.byte_power = power_source_config('byte', sources['byte'])
+
 
         self.add_sources(['pulp/chips/soft_hier_old/transpose_engine.cpp'])
 

@@ -25,6 +25,10 @@ import gvsoc.systree
 import os
 import pulp.ara.ara
 from pulp.snitch.snitch_core_config import SnitchCoreConfig
+from pulp.chips.soft_hier_old.power_models import (
+    core_instruction_group, core_power_sources, logic_power_sources, power_source_config,
+)
+from cpu.iss_v2.riscv_config import RiscvPowerConfig
 
 def add_latencies(isa, is_fast=False, use_spatz=False):
 
@@ -211,7 +215,9 @@ class SnitchFast(cpu.iss.riscv.RiscvCommon):
             single_regfile: bool=False,
             ssr: bool=True,
             sequencer: bool=True,
-            config: SnitchCoreConfig | None=None
+            config: SnitchCoreConfig | None=None,
+            tech_node: str='5nm', power_profile: str='constant',
+            spatz_function_units: int=4, power_estimate_scale: float=1.0
         ):
 
         if config is not None:
@@ -260,6 +266,25 @@ class SnitchFast(cpu.iss.riscv.RiscvCommon):
             modules=modules, config=config)
 
         self.inc_spatz = inc_spatz
+        for instruction in isa_instance.get_insns():
+            instruction.set_power_group(core_instruction_group(instruction.label))
+        config = self.get_config()
+        sources = core_power_sources(tech_node=tech_node, profile=power_profile,
+                                     estimate_scale=power_estimate_scale)
+        config.separate_scalar_domain = sources['separate_scalar_domain']
+        config.power_insn_groups = [power_source_config(str(i), table)
+                                    for i, table in enumerate(sources['insn_groups'])]
+        config.power = RiscvPowerConfig(**{
+            name: power_source_config(name, sources[name])
+            for name in ('background', 'stall_first', 'stall_next')
+        })
+        if inc_spatz:
+            vector_sources = logic_power_sources(
+                'spatz', tech_node=tech_node, profile=power_profile,
+                estimate_scale=power_estimate_scale, function_units=spatz_function_units,
+                vrf_bytes=32 * int(vlen) // 8, vlsu_ports=spatz_nb_lanes)
+            config.spatz_power = [power_source_config(key, table)
+                                  for key, table in vector_sources.items()]
 
         if pulp_v2:
             self.add_c_flags([f'-DCONFIG_GVSOC_ISS_SNITCH_PULP_V2=1'])

@@ -17,6 +17,8 @@
 import gvsoc.systree
 from typing import ClassVar
 from config_tree import Config, cfg_field
+from vp.power_config import PowerSourceConfig
+from pulp.chips.soft_hier_old.power_models import logic_power_sources, power_source_config
 
 
 class FlooNocMappingConfig(Config):
@@ -63,6 +65,13 @@ class FlooNocConfig(Config):
     interleave_bit_width: int = cfg_field(default=0, dump=True, desc="Number of address bits of the interleaving")
     edge_node_alias: int = cfg_field(default=0, dump=True, desc="1 to alias the edge nodes")
     edge_node_alias_start_bit: int = cfg_field(default=0, dump=True, desc="First address bit of the edge node alias")
+    router_background_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    router_control_packet_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    router_payload_byte_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    router_reduction_byte_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    ni_background_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    ni_control_packet_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
+    ni_payload_byte_power: PowerSourceConfig = cfg_field(default_factory=PowerSourceConfig)
 
 
 class FlooNoc2dMesh(gvsoc.systree.Component):
@@ -98,7 +107,8 @@ class FlooNoc2dMesh(gvsoc.systree.Component):
     def __init__(self, parent: gvsoc.systree.Component, name, width: int,
             dim_x: int, dim_y:int, ni_outstanding_reqs: int=8, router_input_queue_size: int=2, atomics: int=0, collective: int=0,
             edge_node_alias: int=0, edge_node_alias_start_bit: int=48,
-            interleave_enable: int=0, interleave_region_base: int=0, interleave_region_size: int=0, interleave_granularity: int=0, interleave_bit_start: int=0, interleave_bit_width: int=0):
+            interleave_enable: int=0, interleave_region_base: int=0, interleave_region_size: int=0, interleave_granularity: int=0, interleave_bit_start: int=0, interleave_bit_width: int=0,
+            tech_node: str='5nm', power_profile: str='constant', power_estimate_scale: float=1.0):
         self.noc_config = FlooNocConfig(ni_outstanding_reqs=ni_outstanding_reqs,
             width=int(width), dim_x=dim_x, dim_y=dim_y,
             router_input_queue_size=router_input_queue_size, atomics=atomics,
@@ -113,6 +123,20 @@ class FlooNoc2dMesh(gvsoc.systree.Component):
         self.routers = []
 
         super(FlooNoc2dMesh, self).__init__(parent, name, config=self.noc_config)
+
+        config = self.get_config()
+        sources = logic_power_sources('floonoc', tech_node=tech_node, profile=power_profile,
+            estimate_scale=power_estimate_scale, data_width_bits=int(width) * 8, part='router')
+        config.router_background_power = power_source_config('background', sources['background'])
+        config.router_control_packet_power = power_source_config('control_packet', sources['control_packet'])
+        config.router_payload_byte_power = power_source_config('payload_byte', sources['payload_byte'])
+        config.router_reduction_byte_power = power_source_config('reduction_byte', sources['reduction_byte'])
+        sources = logic_power_sources('floonoc', tech_node=tech_node, profile=power_profile,
+            estimate_scale=power_estimate_scale, data_width_bits=int(width) * 8, part='ni')
+        config.ni_background_power = power_source_config('background', sources['background'])
+        config.ni_control_packet_power = power_source_config('control_packet', sources['control_packet'])
+        config.ni_payload_byte_power = power_source_config('payload_byte', sources['payload_byte'])
+
 
         self.add_sources([
             'pulp/chips/soft_hier_old/floonoc/floonoc.cpp',
