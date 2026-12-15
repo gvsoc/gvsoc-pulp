@@ -144,7 +144,8 @@ class Ri5ky(RiscvCommon):
                  extra_extensions: Iterable[Callable[[], IsaSubset]] = (),
                  exec_module: IssModule | None = None,
                  arch_module: IssModule | None = None,
-                 lsu_module: IssModule | None = None):
+                 lsu_module: IssModule | None = None,
+                 regfile_module: IssModule | None = None):
 
         cache_key = (type(self).isa_name, config.isa)
         isa_instance: Isa | None = isa_instances.get(cache_key)
@@ -188,7 +189,7 @@ class Ri5ky(RiscvCommon):
             # (same-cycle re-dispatch in insn_terminate) so a stalled
             # second load doesn't see a spurious stall cycle.
             'lsu': Ri5kyLsu(nb_outstanding=1) if lsu_module is None else lsu_module,
-            'regfile': Regfile(scoreboard=True),
+            'regfile': Regfile(scoreboard=True) if regfile_module is None else regfile_module,
             'hwloop': Hwloop(),
         }
         super().__init__(parent, name, config=config, isa=isa_instance, modules=modules,
