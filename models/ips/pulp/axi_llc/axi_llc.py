@@ -33,12 +33,17 @@ Timing, all fitted on the Cheshire RTL (tests/calibration/targets/cheshire, llc 
 - a hit adds ``read_hit_latency`` / ``write_hit_latency``; a miss, read or write (the LLC
   allocates on writes too), adds ``miss_latency`` for the refill of the whole line, plus
   ``evict_latency`` when the victim is dirty;
+- the cached accesses are served in order: an access to a line still being refilled
+  (``fill_cycles`` from its miss) waits for it, and the ones after it with it. This shows
+  with several misses in flight (the HPDcache);
 - the way a miss fills is the one the eviction box points to, a one-hot pointer rotating every
   cycle: a free cache way if there is one, else any cache way. With few cache ways, a miss
   waits for the pointer to come round (``axi_llc_evict_box.sv``);
-- a commit (COMMIT_CFG) flushes the ways ``(CfgFlush | CfgSpm) & ~Flushed``: each takes
-  ``flush_way_cycles`` plus ``flush_dirty_cycles`` per dirty line it writes back, after
-  ``commit_cycles``. During it, the port is isolated: accesses wait for its end. Once done,
+- a commit (COMMIT_CFG) flushes the ways ``(CfgFlush | CfgSpm) & ~Flushed``, one after the
+  other from way 0, after ``commit_cycles``: each takes ``flush_way_cycles`` for its walk of the
+  lines, and a dirty line keeps the eviction unit busy ``flush_dirty_cycles``, the walk
+  waiting for it at the next dirty line: dirty lines close together cost their eviction, far
+  apart nothing. During it, the port is isolated: accesses wait for its end. Once done,
   CfgFlush is clear and Flushed equals CfgSpm (``axi_llc_config.sv``).
 """
 
@@ -87,6 +92,11 @@ class AxiLlcConfig(Config):
     evict_latency: int = cfg_field(default=8, dump=True, desc=(
         "Cycles a miss takes more when its victim is dirty: the write-back of the line"
     ))
+    fill_cycles: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles from a miss reaching the LLC to its line being usable by the next accesses: "
+        "an access to a line being refilled waits for it, and the accesses after it too (the "
+        "LLC serves them in order). 0: the line is usable at once"
+    ))
     commit_cycles: int = cfg_field(default=4, dump=True, desc=(
         "Cycles from the write of COMMIT_CFG to the first flush"
     ))
@@ -94,7 +104,8 @@ class AxiLlcConfig(Config):
         "Cycles the flush of a way takes, a descriptor per line through the tag lookup"
     ))
     flush_dirty_cycles: int = cfg_field(default=8, dump=True, desc=(
-        "Cycles a flush takes more for each dirty line it writes back"
+        "Cycles the eviction unit is busy with a dirty line a flush writes back: the next "
+        "dirty line, and the walk of the way with it, wait for them"
     ))
     version: int = cfg_field(default=0x7630302E30332E30, fmt="hex", dump=True, desc=(
         "Value of VERSION, \"v00.03.0\""

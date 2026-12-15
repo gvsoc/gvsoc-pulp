@@ -30,9 +30,10 @@ around the io_v2 CVA6 core of the cva6_v2 board, so that the same ELF runs on bo
 The RTL boots through a boot ROM that jumps to the DRAM; this board starts the core at the
 DRAM directly. The RTC timer and the CLIC are not modelled.
 
-Two configurations of the core, each a target: cva6tb, the one of cv64a6_imafdc_sv39
-(write-through D$, WtDcache), and cva6tb_cheshire (cva6tb_cheshire.py), the CVA6 of Cheshire,
-cv64a6_imafdchsclic_sv39_wb (write-back D$, StdDcache).
+Three configurations of the core, each a target: cva6tb, the one of cv64a6_imafdc_sv39
+(write-through D$, WtDcache), cva6tb_cheshire (cva6tb_cheshire.py), the CVA6 of Cheshire,
+cv64a6_imafdchsclic_sv39_wb (write-back D$, StdDcache), and cva6tb_hpdcache
+(cva6tb_hpdcache.py), the same core with the HPDcache, cv64a6_imafdchsclic_sv39_hpdcache_wb.
 """
 
 try:
@@ -54,6 +55,7 @@ import interco.router_v2 as router_v2
 from interco.router_v2 import RouterConfig, RouterMapping, KIND_BANDWIDTH
 from cache.wt_dcache import WtDcache, WtDcacheConfig, WtDcacheRegion
 from cache.std_dcache import StdDcache, StdDcacheConfig, StdDcacheRegion
+from cache.hpd_dcache import HpdDcache, HpdDcacheConfig, HpdDcacheRegion
 from cache.cache_v4 import Cache, CacheConfig
 import cpu.clint_v2
 import cpu.plic_v2
@@ -80,7 +82,8 @@ PERIPH_LATENCY = 2
 # The I$ (cva6_icache): size, and the cycles a refill adds on top of the memory latency
 ICACHE_SIZE = 16384
 ICACHE_REFILL_LATENCY = 10
-# The same through the AXI wrapper of std_cache_subsystem (cva6_icache_axi_wrapper, Cheshire)
+# The same through the AXI wrapper of std_cache_subsystem (cva6_icache_axi_wrapper, Cheshire);
+# the HPDcache subsystem (its AXI arbiter) takes ICACHE_REFILL_LATENCY, like wt_cache_subsystem
 ICACHE_REFILL_LATENCY_STD = 8
 # Cycles of a flush (fence.i): one set invalidated per cycle
 ICACHE_FLUSH_CYCLES = 256
@@ -88,7 +91,7 @@ ICACHE_FLUSH_CYCLES = 256
 
 class Soc(st.Component):
 
-    def __init__(self, parent, name, parser, cheshire=False):
+    def __init__(self, parent, name, parser, cheshire=False, hpdcache=False):
         super().__init__(parent, name)
 
         _ = TargetParameter(
@@ -96,7 +99,8 @@ class Soc(st.Component):
             cast=str
         )
         _ = TargetParameter(
-            self, name='isa', value='rv64imafdc', description='RISC-V ISA string',
+            self, name='isa', value='rv64imafdc_zicbom' if hpdcache else 'rv64imafdc',
+            description='RISC-V ISA string',
             cast=str
         )
 
@@ -129,7 +133,10 @@ class Soc(st.Component):
         dram_ico.o_MAP(dram.i_INPUT(), RouterMapping(base=0, size=DRAM_SIZE), name='dram')
 
         # The data side: the D$ of the core and the latency of the memories behind it
-        dcache = self.std_dcache() if cheshire else self.wt_dcache()
+        if hpdcache:
+            dcache = self.hpd_dcache()
+        else:
+            dcache = self.std_dcache() if cheshire else self.wt_dcache()
         dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
         dbus.o_MAP(dram_ico.i_INPUT(2), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=True, latency=DRAM_LATENCY), name='dram')
@@ -142,12 +149,13 @@ class Soc(st.Component):
             name='periph')
         dcache.o_OUTPUT(dbus.i_INPUT(0))
 
-        # The LSU of pulp-v3: 2 loads in flight (NrLoadBufEntries) among the accesses, a
-        # store stalls the core for the latency the D$ gives it (store buffer full), a fence
-        # waits for the stores and flushes the pipeline, no write-after-write stall. The I$ of
-        # std_cache_subsystem (Cheshire) leaves a killed miss outstanding.
+        # The LSU of pulp-v3: 2 loads in flight (NrLoadBufEntries, 8 with the HPDcache) among
+        # the accesses, a store stalls the core for the latency the D$ gives it (store buffer
+        # full), a fence waits for the stores and flushes the pipeline, no write-after-write
+        # stall. The I$ of std_cache_subsystem (Cheshire) leaves a killed miss outstanding.
         host = Cva6V2(self, 'host', config=Cva6V2Config(isa=isa, boot_addr=DRAM_BASE,
-            htif=False, lsu_outstanding=4, lsu_outstanding_loads=2,
+            htif=False, lsu_outstanding=8 if hpdcache else 4,
+            lsu_outstanding_loads=8 if hpdcache else 2,
             lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True,
             lsu_dcache_csr=0x7C1, icache_outstanding_kill=cheshire))
 
@@ -160,7 +168,7 @@ class Soc(st.Component):
         # lines, random replacement once the set is full), refilled from the memories with
         # their latency, flushed by fence.i
         icache = Cache(self, 'icache', config=CacheConfig(size=ICACHE_SIZE, line_size=16,
-            ways=4, refill_latency=ICACHE_REFILL_LATENCY_STD if cheshire else
+            ways=4, refill_latency=ICACHE_REFILL_LATENCY_STD if cheshire and not hpdcache else
             ICACHE_REFILL_LATENCY, refill_free_way_first=True,
             flush_cycles=ICACHE_FLUSH_CYCLES))
         ibus = router_v2.Router(self, 'ibus', config=RouterConfig(kind=KIND_BANDWIDTH))
@@ -206,7 +214,7 @@ class Soc(st.Component):
             amo_accesses=2, lrsc_latency=13, sc_fail_latency=14, write_chunks=True,
             ni_write_latency=6))
 
-    def std_dcache(self):
+    def std_dcache(self, **overrides):
         """The D$ of cv64a6_imafdchsclic_sv39_wb, the CVA6 of Cheshire: std_nbdcache
         (write-back, write-allocate, flushed by every fence, fence.i and atomic, which also
         invalidates it), with the store buffer of the LSU"""
@@ -227,7 +235,26 @@ class Soc(st.Component):
             ni_load_delay=2, store_commit_delay=3, alias_delay=2, flush_writeback_cycles=5, store_mshr_replay=1,
             uncached_store_cycles=5, uncached_write_delay=1, uncached_load_wait_write=True,
             uncached_write_resp=1, amo_latency=17, amo_accesses=2,
-            lrsc_latency=13, sc_fail_latency=14))
+            lrsc_latency=13, sc_fail_latency=14, **overrides))
+
+    def hpd_dcache(self):
+        """The D$ of cv64a6_imafdchsclic_sv39_hpdcache_wb: the HPDcache, write-back, which a
+        fence does not flush (DcacheFlushOnFence = 0), a fence.i writes back without
+        invalidating it (DcacheInvalidateOnFlush = 0), and the cbo.* instructions (Zicbom)
+        manage line by line; 8 misses in flight (NrLoadBufEntries), 7 write-backs
+        (WtDcacheWbufDepth), with the store buffer of the LSU"""
+        return HpdDcache(self, 'dcache', config=HpdDcacheConfig(
+            cached_regions=[HpdDcacheRegion(base=DRAM_BASE, size=0x40000000),
+                HpdDcacheRegion(base=SPM_BASE, size=SPM_SIZE)],
+            ni_regions=[HpdDcacheRegion(base=0, size=0x20000000)],
+            # The pipeline costs come from the waves of the RTL; with DRAM_LATENCY, a refill
+            # read takes 31 cycles to its last beat, a write-back 32 to its response
+            refill_latency=7, refill_rsp_delay=2, rtab_replay_delay=0, fence_refill_wait=2,
+            cmo_cycles=2, cmo_update_cycles=3, writeback_latency=8, uncached_latency=6,
+            uncached_rsp_delay=1, ni_load_delay=2, store_commit_delay=3, alias_delay=2,
+            uncached_write_resp=8, uncached_write_delay=1,
+            amo_latency=17, amo_accesses=2, amo_dirty_cycles=3, amo_hit_cycles=3,
+            lrsc_latency=13, sc_hit_cycles=5, sc_fail_latency=7))
 
     @override
     def configure(self) -> None:
@@ -241,8 +268,10 @@ class Soc(st.Component):
 
 class Cva6tbChip(st.Component):
 
-    # The configuration of the core: cv64a6_imafdc_sv39, or the CVA6 of Cheshire
+    # The configuration of the core: cv64a6_imafdc_sv39, or the CVA6 of Cheshire, with its
+    # std_nbdcache or with the HPDcache
     cheshire = False
+    hpdcache = False
 
     def __init__(self, parent, name, parser, options):
 
@@ -253,7 +282,7 @@ class Cva6tbChip(st.Component):
 
         clock = Clock_domain(self, 'clock', frequency=CORE_FREQUENCY)
 
-        soc = Soc(self, 'soc', parser, cheshire=self.cheshire)
+        soc = Soc(self, 'soc', parser, cheshire=self.cheshire, hpdcache=self.hpdcache)
 
         self.bind(clock, 'out', soc, 'clock')
 

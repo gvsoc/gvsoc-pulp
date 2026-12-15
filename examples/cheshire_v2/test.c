@@ -74,6 +74,18 @@ static uint64_t dma_copy(uint64_t dst, uint64_t src, uint64_t size, uint64_t dst
     return id;
 }
 
+// Writes back and invalidates the lines of the D$ holding [buf, buf + size): a cbo.flush
+// (Zicbom, encoded with .insn for the toolchains without it) per 16-byte line, then a fence
+// for the stores before
+static void dcache_flush(volatile void *buf, uintptr_t size)
+{
+    for (uintptr_t line = (uintptr_t)buf & ~15UL; line < (uintptr_t)buf + size; line += 16)
+    {
+        asm volatile (".insn i 0x0F, 2, x0, %0, 2" :: "r"(line) : "memory");
+    }
+    asm volatile ("fence" ::: "memory");
+}
+
 int main(void)
 {
     int errors = 0;
@@ -106,11 +118,11 @@ int main(void)
         errors++;
     }
 
-    // 1D copy from the DRAM to the SPM, checked through the uncached window. The fence
-    // makes the stores reach the DRAM before the copy (the D$ is write-through in the
-    // model; the write-back D$ of the RTL is flushed by a fence).
+    // 1D copy from the DRAM to the SPM, checked through the uncached window. The source is
+    // written back before the copy: the D$ (the HPDcache) is write-back and a fence does not
+    // flush it
     for (int i = 0; i < NB_WORDS; i++) src[i] = 0x12345678u * (uint32_t)(i + 1);
-    asm volatile ("fence" ::: "memory");
+    dcache_flush(src, NB_WORDS * 4);
     dma_copy(SPM_BASE, (uintptr_t)src, NB_WORDS * 4, 0, 0, 1);
     for (int i = 0; i < NB_WORDS; i++)
     {
@@ -118,7 +130,9 @@ int main(void)
     }
 
     // 2D copy back to the DRAM, every other block of 16 bytes, read by the core through
-    // the D$ (dst was never read, so it is not cached)
+    // the D$: dst is flushed first, its lines being in the D$ (zeroed by crt0), so that the
+    // core reads what the copy wrote
+    dcache_flush(dst, NB_WORDS * 4 / 2);
     dma_copy((uintptr_t)dst, SPM_BASE, 16, 16, 32, NB_WORDS * 4 / 32);
     for (int i = 0; i < NB_WORDS / 2; i++)
     {

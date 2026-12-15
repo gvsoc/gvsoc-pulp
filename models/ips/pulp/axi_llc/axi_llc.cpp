@@ -62,6 +62,8 @@ private:
         uint64_t tag;
         bool valid;
         bool dirty;
+        // Cycle its refill is over
+        int64_t ready;
     };
 
     static vp::IoReqStatus input_req(vp::Block *__this, vp::IoReq *req);
@@ -110,6 +112,8 @@ private:
     // down every cycle
     int ptr;
     int64_t ptr_cycle;
+    // The cached accesses are served in order: cycle the next one can start
+    int64_t busy_until;
 };
 
 AxiLlc::AxiLlc(vp::ComponentConf &config)
@@ -138,7 +142,9 @@ void AxiLlc::reset(bool active)
         {
             line.valid = false;
             line.dirty = false;
+            line.ready = 0;
         }
+        this->busy_until = 0;
         this->cfg_spm = this->cfg.reset_spm & this->ways_mask;
         this->cfg_flush = 0;
         this->flushed = this->cfg_spm;
@@ -175,20 +181,31 @@ void AxiLlc::commit(int64_t now)
 
     this->spm_lock = this->cfg_spm;
     uint64_t to_flush = (this->cfg_flush | this->cfg_spm) & ~this->flushed & this->ways_mask;
+    // The ways are flushed one after the other, from way 0, a descriptor per line through the
+    // tag lookup (flush_way_cycles a way). A dirty line goes to the eviction unit, busy
+    // flush_dirty_cycles with it: the next dirty line waits for it, the walk with it. A way is
+    // over once its last eviction is (axi_llc_config.sv, FsmWaitFlush).
     int64_t cycles = 0;
     for (int way = 0; way < this->cfg.ways; way++)
     {
         if (!((to_flush >> way) & 1)) continue;
 
-        int dirty = 0;
+        int64_t stall = 0;
+        int64_t evict_free = 0;
         for (int index = 0; index < this->cfg.lines; index++)
         {
             Line &line = this->line(way, index);
-            if (line.valid && line.dirty) dirty++;
+            if (line.valid && line.dirty)
+            {
+                int64_t walk = (int64_t)index * this->cfg.flush_way_cycles / this->cfg.lines + stall;
+                int64_t start = std::max(walk, evict_free);
+                stall += start - walk;
+                evict_free = start + this->cfg.flush_dirty_cycles;
+            }
             line.valid = false;
             line.dirty = false;
         }
-        cycles += this->cfg.flush_way_cycles + dirty * this->cfg.flush_dirty_cycles;
+        cycles += std::max((int64_t)this->cfg.flush_way_cycles + stall, evict_free);
     }
 
     this->flushing = true;
@@ -242,9 +259,12 @@ int64_t AxiLlc::access_line(uint64_t addr, bool is_write, int64_t now)
         if (line.valid && line.tag == tag)
         {
             line.dirty |= is_write;
-            this->trace.msg(vp::Trace::LEVEL_TRACE, "Hit (addr: 0x%lx, way: %d, index: %d)\n",
-                addr, way, index);
-            return 0;
+            // A line still being refilled: the access waits for it, and the next ones with it
+            int64_t wait = line.ready > now ? line.ready - now : 0;
+            this->busy_until = std::max(this->busy_until, now + wait);
+            this->trace.msg(vp::Trace::LEVEL_TRACE, "Hit (addr: 0x%lx, way: %d, index: %d, "
+                "wait: %ld)\n", addr, way, index, wait);
+            return wait;
         }
     }
 
@@ -262,6 +282,7 @@ int64_t AxiLlc::access_line(uint64_t addr, bool is_write, int64_t now)
     line.tag = tag;
     line.valid = true;
     line.dirty = is_write;
+    line.ready = now + this->cfg.fill_cycles;
     return cycles;
 }
 
@@ -274,18 +295,26 @@ vp::IoReqStatus AxiLlc::input_req(vp::Block *__this, vp::IoReq *req)
     int64_t now = _this->clock.get_cycles() + req->get_latency();
 
     int64_t latency = _this->isolation(now);
+    // The cycles from `now` on, once out of the isolation
+    int64_t isolation = latency;
     now += latency;
 
     // All ways flushed: the bypass. The access is past the end of any flush, which leaves
     // Flushed equal to the SPM ways of the last commit
     if (_this->spm_lock != _this->ways_mask && size > 0)
     {
+        // In order, after the accesses before it
+        if (_this->busy_until > now)
+        {
+            latency += _this->busy_until - now;
+        }
         latency += is_write ? _this->cfg.write_hit_latency : _this->cfg.read_hit_latency;
         uint64_t first = addr >> _this->line_shift;
         uint64_t last = (addr + size - 1) >> _this->line_shift;
         for (uint64_t line = first; line <= last; line++)
         {
-            latency += _this->access_line(line << _this->line_shift, is_write, now + latency);
+            latency += _this->access_line(line << _this->line_shift, is_write,
+                now + latency - isolation);
         }
     }
 
