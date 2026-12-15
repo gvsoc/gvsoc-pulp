@@ -289,6 +289,17 @@ vp::IoRespAck IdmaAxiRead::resp_meth(vp::Block *__this, vp::IoReq *beat)
         return vp::IO_RESP_DENIED;
     }
 
+    // The producer may re-send the beat we denied before we call resp_retry()
+    // (the beat routers re-offer their held beats every cycle, as an RTL
+    // master keeps r_valid high). Once it is accepted it is freed below, so
+    // forget it: retry_held_beat() would otherwise read the freed beat and
+    // match a recycled one against the read queue.
+    if (beat == _this->held_resp)
+    {
+        _this->held_resp = nullptr;
+        _this->sig_r_wait.release();
+    }
+
     ctx->beats_received++;
     _this->perf_r_done++;
     _this->sig_r_addr.set_and_release(beat->get_addr());
