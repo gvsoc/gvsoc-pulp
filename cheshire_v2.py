@@ -32,10 +32,19 @@ the one of its simulation testbench) on the io_v2 protocol, around the io_v2 CVA
                  them), cached; uncached alias at 0x1400_0000
     0x8000_0000  DRAM, 2 GB, cached, behind the LLC
 
-The loader starts the core at the entry point of the binary, as on the cva6tb board: the
-boot ROM, mapped, is not run (its PLATFORM_ROM path cannot reach the DRAM, its 32-bit value
-being sign-extended, and its passive boot waits for SCRATCH_2, which also ends the
-simulation). PLATFORM_ROM reads as the entry point.
+The loader starts the core of hart 0 at the entry point of the binary, as on the cva6tb
+board: hart 0 does not run the boot ROM (its PLATFORM_ROM path cannot reach the DRAM, its
+32-bit value being sign-extended, and its passive boot waits for SCRATCH_2, which also ends
+the simulation). PLATFORM_ROM reads as the entry point.
+
+Cores: soc/nb_cores, an attribute (cheshire_v2:attr.soc/nb_cores=<n>, or the targets
+cheshire_v2_dual and cheshire_v2_quad), is NumCores: 1, 2 or 4. Each core has its own D$ and
+I$ and its ports on the crossbar; the CLINT and the PLIC have the registers of 4 harts, as
+on the RTL, generated for up to 4. The harts other than 0 start in the boot ROM, which parks
+them in wfi until their msip, then sends them to SCRATCH[4..5] (its smp_resume). Nothing
+keeps the D$ coherent, as on the RTL with the HPDcache: the software shares data through
+atomics, done at the memory (the LR/SC reservations are per core, and a write of any
+initiator ends those of its word), and through the cbo.* of Zicbom.
 
 Its PulpOS port is pulpos.cheshire_v2 (the rv64 CVA6 port of pulpos/core: UART console,
 SCRATCH_2 exit, events, threads and time on the CLINT): a PulpOS program runs the same on
@@ -45,7 +54,8 @@ With --platform rtl, the binary runs instead on the Cheshire RTL with its simula
 compiled by hdlsim v3 under $CHESHIRE_RTL_HOME (pulp/chips/cheshire_v2/cheshire_v2_rtl.py):
 Cheshire main with its CVA6 at the head of pulp-v3, in its default configuration (the
 HPDcache, cv64a6_imafdchxhclic_sv39_hpdcache_wb). The testbench loads the binary through
-JTAG; soc/rtl_config selects its configuration (0 default, 1 AXI-RT, 2 CLIC, 3 vCLIC).
+JTAG; soc/rtl_config selects its configuration (0 default, 1 AXI-RT, 2 CLIC, 3 vCLIC), and
+with 2 or 4 cores, the configurations 4 and 5 (tests/cheshire/rtl/patches/0004).
 
 What the model leaves out of the RTL:
 - of the LLC, its data: the model (ips.pulp.axi_llc) has its tags, its registers, its SPM
@@ -92,6 +102,7 @@ import cpu.clint_v2
 import cpu.plic_v2
 import utils.loader.loader_v2 as loader_v2
 from gvrun.parameter import TargetParameter
+from config_tree import Config, cfg_field
 
 
 # The clocks of the RTL testbench (ClkPeriodSys 5 ns, ClkPeriodRtc 30518 ns)
@@ -142,14 +153,32 @@ LLC_FILL_CYCLES = 37
 LLC_WRITE_HIT_LATENCY = 4
 # Cycles the eviction unit of the LLC takes with a dirty line it flushes
 LLC_FLUSH_DIRTY_CYCLES = 12
+# The atomics unit in front of the LLC (axi_riscv_atomics): the cycles it adds to an AMO and
+# those it is busy with it, the next AMO of any core waiting (smp test, 2 and 4 cores)
+LLC_AMO_LATENCY = 3
+LLC_AMO_OCCUPANCY = 11
 # Cycles of a flush (fence.i): one set invalidated per cycle
 ICACHE_FLUSH_CYCLES = 256
+# The harts the CLINT and the PLIC are built for (CLINT_CORES of the RTL), the most cores
+MAX_HARTS = 4
+# The inputs of the crossbar each core takes: its D$ to the memories, the DRAM and the
+# peripherals, then its I$ to the same
+CORE_PORTS = 6
+
+
+class CheshireV2SocConfig(Config):
+    """The structure of the SoC, set with an attr qualifier of the target:
+    cheshire_v2:attr.soc/nb_cores=2"""
+    nb_cores: int = cfg_field(default=1, dump=True, desc=(
+        "Number of CVA6 cores (NumCores): 1, 2 or 4. On the RTL platform, 2 and 4 are the "
+        "testbench configurations 4 and 5"
+    ))
 
 
 class Soc(st.Component):
 
-    def __init__(self, parent, name, parser):
-        super().__init__(parent, name)
+    def __init__(self, parent, name, parser, config: CheshireV2SocConfig):
+        super().__init__(parent, name, config=config)
 
         _ = TargetParameter(
             self, name='binary', value=None, description='Binary to be loaded and started',
@@ -161,6 +190,9 @@ class Soc(st.Component):
             self, name='rtl_config', value=0, description='Testbench configuration of the RTL '
             'platform (0 default, 1 AXI-RT, 2 CLIC, 3 vCLIC)', cast=int
         )
+        nb_cores = config.nb_cores
+        if nb_cores not in (1, 2, 4):
+            raise RuntimeError(f'cheshire_v2: soc/nb_cores must be 1, 2 or 4, not {nb_cores}')
 
         debug_rom = memory_v3.Memory(self, 'debug_rom', config=MemoryV3Config(size=ROM_SIZE,
             latency=0, stim_file=self.get_file_path('pulp/chips/pulp/debug_rom.bin')))
@@ -176,15 +208,18 @@ class Soc(st.Component):
         # flight of the HPDcache, an access to a line being refilled waits for it
         llc = AxiLlc(self, 'llc', config=AxiLlcConfig(cached_base=DRAM_BASE, cached_size=DRAM_SIZE,
             spm_base=SPM_BASE, fill_cycles=LLC_FILL_CYCLES, write_hit_latency=LLC_WRITE_HIT_LATENCY,
-            flush_dirty_cycles=LLC_FLUSH_DIRTY_CYCLES))
+            flush_dirty_cycles=LLC_FLUSH_DIRTY_CYCLES, amo_latency=LLC_AMO_LATENCY,
+            amo_occupancy=LLC_AMO_OCCUPANCY))
         llc.o_DRAM(dram.i_INPUT())
         llc.o_SPM(spm.i_INPUT())
         regs = CheshireRegs(self, 'regs', config=CheshireRegsConfig(rtc_freq=RTC_FREQUENCY,
-            hw_features=HW_FEATURES, llc_size=LLC_SIZE))
+            hw_features=HW_FEATURES, llc_size=LLC_SIZE, num_int_harts=nb_cores))
         # obi_uart (behind apb_uart): no scratch register
         uart = ns16550_v2.Ns16550V2(self, 'uart', offset_shift=2, scratch=False)
-        clint = cpu.clint_v2.ClintV2(self, 'clint', frequency=RTC_FREQUENCY)
-        plic = cpu.plic_v2.PlicV2(self, 'plic', ndev=1)
+        # Both for MAX_HARTS harts, as on the RTL (the harts without a core have their
+        # registers)
+        clint = cpu.clint_v2.ClintV2(self, 'clint', nb_cores=MAX_HARTS, frequency=RTC_FREQUENCY)
+        plic = cpu.plic_v2.PlicV2(self, 'plic', ndev=1, nb_harts=MAX_HARTS)
         # The iDMA of cheshire_idma_wrap: 2D, 64-bit AXI, 16 bursts in flight, MemSysDepth 8,
         # a job FIFO of 2, the read/write coupler
         idma = RegDmaV3(self, 'idma', config=RegDmaV3Config(data_width=8, num_ax_in_flight=16,
@@ -223,12 +258,53 @@ class Soc(st.Component):
         spm_ico.o_MAP(llc.i_SPM(), RouterMapping(base=0, size=SPM_SIZE, add_offset=SPM_BASE),
             name='spm')
 
+        # The cores, each with its caches and its two ports on the crossbar
+        hosts = [self.__add_core(ico, hart) for hart in range(nb_cores)]
+        host = hosts[0]
+
+        # The iDMA, on the crossbar: its accesses bypass the D$, whose lines the software
+        # writes back and invalidates (cbo.flush) before handing it buffers
+        idma.o_AXI_READ(ico.i_INPUT(CORE_PORTS * nb_cores))
+        idma.o_AXI_WRITE(ico.i_INPUT(CORE_PORTS * nb_cores + 1))
+
+        # The loader writes the binary through the crossbar and starts the core of hart 0 at
+        # its entry point, also given to the SoC registers (PLATFORM_ROM), as the testbench
+        # does through JTAG; the other harts wait in the boot ROM
+        loader = loader_v2.ElfLoader(self, 'loader', binary=None)
+        loader.o_OUT(ico.i_INPUT(CORE_PORTS * nb_cores + 2))
+        loader.o_ENTRY(host.i_ENTRY())
+        loader.o_ENTRY(regs.i_ENTRY())
+        loader.o_START(host.i_FETCHEN())
+
+        for hart, core in enumerate(hosts):
+            self.bind(core, 'time', clint, 'time')
+            self.bind(clint, f'sw_irq_{hart}', core, 'msi')
+            self.bind(clint, f'timer_irq_{hart}', core, 'mti')
+            self.bind(plic, f's_irq_{hart}', core, 'sei')
+            self.bind(plic, f'm_irq_{hart}', core, 'mei')
+        uart.o_IRQ(plic.i_IRQ(0))
+
+        self.loader = loader
+        self.register_binary_handler(self.handle_binary)
+
+    def __add_core(self, ico, hart: int):
+        """The core of a hart with its D$ and its I$, on the CORE_PORTS inputs of the crossbar
+        from CORE_PORTS * hart. Hart 0 is started by the loader, the others start in the boot
+        ROM."""
+
+        # Hart 0 keeps the names of the single-core SoC
+        def name(base: str) -> str:
+            return base if hart == 0 else f'{base}{hart}'
+
+        base = CORE_PORTS * hart
+
         # The LSU of pulp-v3, as on the cva6tb_hpdcache board: 8 loads in flight
         # (NrLoadBufEntries), a store stalls the core for the latency the D$ gives it, a fence
         # waits for the stores and flushes the pipeline, no write-after-write stall; Zicbom.
         # The I$ leaves a killed miss outstanding.
-        host = Cva6V2(self, 'host', config=Cva6V2Config(isa='rv64imafdc_zicbom',
-            boot_addr=BOOTROM_BASE, htif=False, lsu_outstanding=8, lsu_outstanding_loads=8,
+        host = Cva6V2(self, name('host'), config=Cva6V2Config(isa='rv64imafdc_zicbom',
+            boot_addr=BOOTROM_BASE, hart_id=hart, fetch_enable=hart != 0, htif=False,
+            lsu_outstanding=8, lsu_outstanding_loads=8,
             lsu_store_stall_on_latency=True, lsu_fence_stall=6, scoreboard_waw_no_stall=True,
             lsu_dcache_csr=0x7C1, icache_outstanding_kill=True))
 
@@ -237,7 +313,7 @@ class Soc(st.Component):
         # invalidating it, the cbo.* of Zicbom write back or invalidate one line), with the
         # parameters calibrated on the cva6tb_hpdcache board. The SPM and the DRAM are cached,
         # the uncached SPM window is not, the rest is non-idempotent.
-        dcache = HpdDcache(self, 'dcache', config=HpdDcacheConfig(
+        dcache = HpdDcache(self, name('dcache'), config=HpdDcacheConfig(
             cached_regions=[HpdDcacheRegion(base=SPM_BASE, size=SPM_SIZE),
                 HpdDcacheRegion(base=DRAM_BASE, size=DRAM_SIZE)],
             ni_regions=[HpdDcacheRegion(base=0, size=SPM_BASE)],
@@ -247,12 +323,12 @@ class Soc(st.Component):
             uncached_write_resp=8, uncached_write_delay=1,
             amo_latency=17, amo_accesses=2, amo_dirty_cycles=3, amo_hit_cycles=3,
             lrsc_latency=13, sc_hit_cycles=5, sc_fail_latency=7))
-        dbus = router_v2.Router(self, 'dbus', config=RouterConfig(kind=KIND_BANDWIDTH))
-        dbus.o_MAP(ico.i_INPUT(0), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
+        dbus = router_v2.Router(self, name('dbus'), config=RouterConfig(kind=KIND_BANDWIDTH))
+        dbus.o_MAP(ico.i_INPUT(base + 0), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
             remove_base=False, latency=SPM_LATENCY), name='mem')
-        dbus.o_MAP(ico.i_INPUT(1), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
+        dbus.o_MAP(ico.i_INPUT(base + 1), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=False, latency=DRAM_LATENCY), name='dram')
-        dbus.o_MAP(ico.i_INPUT(2), RouterMapping(remove_base=False, latency=PERIPH_LATENCY,
+        dbus.o_MAP(ico.i_INPUT(base + 2), RouterMapping(remove_base=False, latency=PERIPH_LATENCY,
             write_latency=PERIPH_WRITE_LATENCY),
             name='periph')
         host.o_DATA(dcache.i_INPUT())
@@ -261,15 +337,15 @@ class Soc(st.Component):
 
         # The instruction side: the I$ (cva6_icache: 16 KB, 4 ways, 16-byte lines), flushed
         # by fence.i
-        icache = Cache(self, 'icache', config=CacheConfig(size=ICACHE_SIZE, line_size=16,
+        icache = Cache(self, name('icache'), config=CacheConfig(size=ICACHE_SIZE, line_size=16,
             ways=4, refill_latency=ICACHE_REFILL_LATENCY, refill_free_way_first=True,
             flush_cycles=ICACHE_FLUSH_CYCLES))
-        ibus = router_v2.Router(self, 'ibus', config=RouterConfig(kind=KIND_BANDWIDTH))
-        ibus.o_MAP(ico.i_INPUT(3), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
+        ibus = router_v2.Router(self, name('ibus'), config=RouterConfig(kind=KIND_BANDWIDTH))
+        ibus.o_MAP(ico.i_INPUT(base + 3), RouterMapping(base=SPM_BASE, size=DRAM_BASE - SPM_BASE,
             remove_base=False, latency=SPM_LATENCY), name='mem')
-        ibus.o_MAP(ico.i_INPUT(4), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
+        ibus.o_MAP(ico.i_INPUT(base + 4), RouterMapping(base=DRAM_BASE, size=DRAM_SIZE,
             remove_base=False, latency=DRAM_LATENCY), name='dram')
-        ibus.o_MAP(ico.i_INPUT(5), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
+        ibus.o_MAP(ico.i_INPUT(base + 5), RouterMapping(remove_base=False, latency=PERIPH_LATENCY),
             name='periph')
         host.o_FETCH(icache.i_INPUT())
         host.o_FETCH_PROBE(icache.i_PROBE())
@@ -278,28 +354,7 @@ class Soc(st.Component):
         host.o_FLUSH_CACHE(icache.i_FLUSH())
         icache.o_FLUSH_ACK(host.i_FLUSH_CACHE_ACK())
 
-        # The iDMA, on the crossbar: its accesses bypass the D$, whose lines the software
-        # writes back and invalidates (cbo.flush) before handing it buffers
-        idma.o_AXI_READ(ico.i_INPUT(6))
-        idma.o_AXI_WRITE(ico.i_INPUT(7))
-
-        # The loader writes the binary through the crossbar and starts the core at its entry
-        # point, also given to the SoC registers (PLATFORM_ROM)
-        loader = loader_v2.ElfLoader(self, 'loader', binary=None)
-        loader.o_OUT(ico.i_INPUT(8))
-        loader.o_ENTRY(host.i_ENTRY())
-        loader.o_ENTRY(regs.i_ENTRY())
-        loader.o_START(host.i_FETCHEN())
-
-        self.bind(host, 'time', clint, 'time')
-        self.bind(clint, 'sw_irq_0', host, 'msi')
-        self.bind(clint, 'timer_irq_0', host, 'mti')
-        uart.o_IRQ(plic.i_IRQ(0))
-        self.bind(plic, 's_irq_0', host, 'sei')
-        self.bind(plic, 'm_irq_0', host, 'mei')
-
-        self.loader = loader
-        self.register_binary_handler(self.handle_binary)
+        return host
 
     @override
     def configure(self) -> None:
@@ -322,7 +377,9 @@ class CheshireChip(st.Component):
 
         clock = Clock_domain(self, 'clock', frequency=CORE_FREQUENCY)
 
-        soc = Soc(self, 'soc', parser)
+        soc = Soc(self, 'soc', parser, config=CheshireV2SocConfig())
+        # (for the RTL platform: the testbench configuration of the number of cores)
+        self.nb_cores = soc.get_attributes().nb_cores
 
         self.bind(clock, 'out', soc, 'clock')
 

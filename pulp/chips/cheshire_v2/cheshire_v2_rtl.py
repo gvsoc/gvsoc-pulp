@@ -18,7 +18,8 @@
 testbench (target/sim/src/tb_cheshire_soc.sv), compiled by hdlsim v3 under
 $CHESHIRE_RTL_HOME (tests/cheshire/rtl of the SDK, ci/hw/cheshire.py), one
 simulator per testbench configuration (soc/rtl_config: 0 default, 1 AXI-RT,
-2 CLIC, 3 vCLIC).
+2 CLIC, 3 vCLIC; with 2 or 4 cores, cheshire_v2:attr.soc/nb_cores=<n>, the
+configurations 4 and 5).
 
 The testbench loads the binary through JTAG (the debug module's system bus
 access), starts the core at its entry point, then polls SCRATCH_2 until the
@@ -56,6 +57,13 @@ class CheshireV2RtlRunner(gvrun.runner.Runner):
             raise RuntimeError(f'cheshire_v2 (rtl): no binary to run: {binary} '
                                '(--param soc/binary=<elf>)')
         config = int(model.get_parameter('soc/rtl_config'))
+        # The multi-core configurations of the testbench (patch 0004 of the RTL)
+        nb_cores = getattr(model, 'nb_cores', 1)
+        if nb_cores != 1:
+            if config != 0:
+                raise RuntimeError(f'cheshire_v2 (rtl): no testbench configuration with '
+                                   f'{nb_cores} cores and soc/rtl_config={config}')
+            config = {2: 4, 4: 5}[nb_cores]
         sim = os.path.join(home, 'work', f'cfg{config}', 'cheshire')
         dpi = os.path.join(home, 'work', 'dpi', 'libchs_dpi.so')
         for path in (sim, dpi):

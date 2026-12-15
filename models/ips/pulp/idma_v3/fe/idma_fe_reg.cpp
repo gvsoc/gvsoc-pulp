@@ -94,17 +94,19 @@ IdmaFeReg::RegPort::RegPort(IdmaFeReg *top, int id)
     src_stride_3(*this, "src_stride_3", 32, true, 0),
     reps_3(*this, "reps_3", 32, true, 0),
     user_high(*this, "user_high", 32, true, 0),
-    user_low(*this, "user_low", 32, true, 0),
-    dst_high(*this, "dst_high", 32, true, 0),
-    src_high(*this, "src_high", 32, true, 0),
-    length_high(*this, "length_high", 32, true, 0),
-    dst_stride_2_high(*this, "dst_stride_2_high", 32, true, 0),
-    src_stride_2_high(*this, "src_stride_2_high", 32, true, 0),
-    reps_2_high(*this, "reps_2_high", 32, true, 0),
-    dst_stride_3_high(*this, "dst_stride_3_high", 32, true, 0),
-    src_stride_3_high(*this, "src_stride_3_high", 32, true, 0),
-    reps_3_high(*this, "reps_3_high", 32, true, 0)
+    user_low(*this, "user_low", 32, true, 0)
 {
+    if (top->reg64)
+    {
+        static const char *names[NB_HIGH] = {
+            "dst_high", "src_high", "length_high", "dst_stride_2_high", "src_stride_2_high",
+            "reps_2_high", "dst_stride_3_high", "src_stride_3_high", "reps_3_high",
+        };
+        for (int i = 0; i < NB_HIGH; i++)
+        {
+            this->high[i] = std::make_unique<vp::Register<uint32_t>>(*this, names[i], 32, true, 0);
+        }
+    }
 }
 
 
@@ -338,12 +340,7 @@ vp::IoReqStatus IdmaFeReg::access(RegPort *port, uint64_t offset, bool is_write,
         case REG_REPS_3 + 4:
             if (_this->reg64)
             {
-                vp::Register<uint32_t> *high[] = {
-                    &port->dst_high, &port->src_high, &port->length_high,
-                    &port->dst_stride_2_high, &port->src_stride_2_high, &port->reps_2_high,
-                    &port->dst_stride_3_high, &port->src_stride_3_high, &port->reps_3_high,
-                };
-                reg = high[(offset - REG_DST_ADDR - 4) / 8];
+                reg = port->high[(offset - REG_DST_ADDR - 4) / 8].get();
                 break;
             }
             // No high halves: invalid like any other offset
@@ -415,8 +412,8 @@ vp::IoReqStatus IdmaFeReg::launch(RegPort *port, int stream_id, uint32_t *rdata)
     if (this->reg64)
     {
         // Length, strides and reps keep their low half (32-bit in Cheshire)
-        req->src |= (uint64_t)port->src_high.get() << 32;
-        req->dst |= (uint64_t)port->dst_high.get() << 32;
+        req->src |= (uint64_t)port->high[RegPort::HIGH_SRC]->get() << 32;
+        req->dst |= (uint64_t)port->high[RegPort::HIGH_DST]->get() << 32;
     }
     req->length = port->length.get();
     req->src_stride[0] = port->src_stride_2.get();

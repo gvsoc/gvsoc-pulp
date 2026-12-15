@@ -114,6 +114,12 @@ private:
     int64_t ptr_cycle;
     // The cached accesses are served in order: cycle the next one can start
     int64_t busy_until;
+    // Cycle the atomics unit in front of the LLC is free
+    int64_t amo_busy_until;
+
+    // The atomics unit, for an access arriving at `now`: reports its cycles as the duration
+    // of an AMO (not of an LR or an SC)
+    void atomics(vp::IoReq *req, int64_t now);
 };
 
 AxiLlc::AxiLlc(vp::ComponentConf &config)
@@ -145,6 +151,7 @@ void AxiLlc::reset(bool active)
             line.ready = 0;
         }
         this->busy_until = 0;
+        this->amo_busy_until = 0;
         this->cfg_spm = this->cfg.reset_spm & this->ways_mask;
         this->cfg_flush = 0;
         this->flushed = this->cfg_spm;
@@ -286,6 +293,18 @@ int64_t AxiLlc::access_line(uint64_t addr, bool is_write, int64_t now)
     return cycles;
 }
 
+void AxiLlc::atomics(vp::IoReq *req, int64_t now)
+{
+    vp::IoReqOpcode opcode = req->get_opcode();
+    if (opcode == vp::READ || opcode == vp::WRITE || opcode == vp::LR || opcode == vp::SC)
+    {
+        return;
+    }
+    int64_t start = std::max(now, this->amo_busy_until);
+    this->amo_busy_until = start + this->cfg.amo_occupancy;
+    req->set_duration(start - now + this->cfg.amo_latency);
+}
+
 vp::IoReqStatus AxiLlc::input_req(vp::Block *__this, vp::IoReq *req)
 {
     AxiLlc *_this = (AxiLlc *)__this;
@@ -320,6 +339,7 @@ vp::IoReqStatus AxiLlc::input_req(vp::Block *__this, vp::IoReq *req)
 
     req->set_addr(addr - _this->cfg.cached_base);
     vp::IoReqStatus status = _this->dram_itf.req(req);
+    _this->atomics(req, now + latency - isolation);
     req->inc_latency(latency);
     return status;
 }
@@ -350,6 +370,7 @@ vp::IoReqStatus AxiLlc::spm_req(vp::Block *__this, vp::IoReq *req)
 
     req->set_addr(addr);
     vp::IoReqStatus status = _this->spm_itf.req(req);
+    _this->atomics(req, now + latency);
     req->inc_latency(latency);
     return status;
 }

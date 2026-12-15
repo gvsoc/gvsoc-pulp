@@ -44,7 +44,12 @@ Timing, all fitted on the Cheshire RTL (tests/calibration/targets/cheshire, llc 
   lines, and a dirty line keeps the eviction unit busy ``flush_dirty_cycles``, the walk
   waiting for it at the next dirty line: dirty lines close together cost their eviction, far
   apart nothing. During it, the port is isolated: accesses wait for its end. Once done,
-  CfgFlush is clear and Flushed equals CfgSpm (``axi_llc_config.sv``).
+  CfgFlush is clear and Flushed equals CfgSpm (``axi_llc_config.sv``);
+- the AMOs go through the atomics unit of Cheshire in front of the LLC
+  (``axi_riscv_atomics``), one at a time: an AMO waits until the unit is free, the unit is
+  then busy ``amo_occupancy`` cycles, and the AMO takes ``amo_latency`` more. Their time is
+  reported as the duration of the request, which a cache counting the next level twice for
+  an AMO (its read and its write) counts once. LR and SC do not wait for it.
 """
 
 from __future__ import annotations
@@ -106,6 +111,13 @@ class AxiLlcConfig(Config):
     flush_dirty_cycles: int = cfg_field(default=8, dump=True, desc=(
         "Cycles the eviction unit is busy with a dirty line a flush writes back: the next "
         "dirty line, and the walk of the way with it, wait for them"
+    ))
+    amo_latency: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles the atomics unit in front of the LLC adds to an AMO"
+    ))
+    amo_occupancy: int = cfg_field(default=0, dump=True, desc=(
+        "Cycles the atomics unit is busy with an AMO, during which the next one waits. "
+        "0: no wait"
     ))
     version: int = cfg_field(default=0x7630302E30332E30, fmt="hex", dump=True, desc=(
         "Value of VERSION, \"v00.03.0\""

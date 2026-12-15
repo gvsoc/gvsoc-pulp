@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 #include <vp/vp.hpp>
 #include <vp/itf/io_v2.hpp>
@@ -154,16 +155,14 @@ private:
         vp::Register<uint32_t> reps_3;
         vp::Register<uint32_t> user_high;
         vp::Register<uint32_t> user_low;
-        /// High halves of the transfer registers (reg64 only).
-        vp::Register<uint32_t> dst_high;
-        vp::Register<uint32_t> src_high;
-        vp::Register<uint32_t> length_high;
-        vp::Register<uint32_t> dst_stride_2_high;
-        vp::Register<uint32_t> src_stride_2_high;
-        vp::Register<uint32_t> reps_2_high;
-        vp::Register<uint32_t> dst_stride_3_high;
-        vp::Register<uint32_t> src_stride_3_high;
-        vp::Register<uint32_t> reps_3_high;
+        /// High halves of the transfer registers, in the order of their
+        /// offsets (dst, src, length, dst/src stride 2, reps 2, dst/src
+        /// stride 3, reps 3). Created with reg64 only, so that the other
+        /// register files do not have them (registers, traces, GUI).
+        static constexpr int NB_HIGH = 9;
+        static constexpr int HIGH_DST = 0;
+        static constexpr int HIGH_SRC = 1;
+        std::unique_ptr<vp::Register<uint32_t>> high[NB_HIGH];
         /// A launch was denied on this port and waits for that stream.
         bool launch_pending = false;
         int pending_stream = 0;
