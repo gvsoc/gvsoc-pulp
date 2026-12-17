@@ -97,6 +97,15 @@ class Ri5kyConfig(RiscvConfig):
     divsqrt_small_stall: int = cfg_field(default=0, dump=True, desc=(
         "divsqrt_stall for the divides and square roots of the formats smaller than FP32"
     ))
+    divsqrt_exact_bandwidth: int = cfg_field(default=0, dump=True, desc=(
+        "divsqrt_bandwidth for an FP32 divide or square root whose result is exact, which "
+        "an iterative unit ending on a zero remainder finishes early (the CVFPU THMULTI "
+        "unit). 0: no early end, an exact result costs what another one costs"
+    ))
+    divsqrt_exact_stall: int = cfg_field(default=0, dump=True, desc=(
+        "divsqrt_stall for an FP32 divide or square root whose result is exact "
+        "(divsqrt_exact_bandwidth > 0)"
+    ))
     shared_int64: bool = cfg_field(default=False, dump=True, desc=(
         "True if the Int64 instructions (register pairs) go to a 64-bit ALU shared by the "
         "cores of the FPU of the core (nb_fpu, fpu_id), one instruction per cycle; False: "
@@ -112,6 +121,14 @@ class Ri5kyConfig(RiscvConfig):
     ))
     shared_rem_stall: int = cfg_field(default=0, dump=True, desc=(
         "Cycles a remainder holds the core on top of the cycles of the shared divider"
+    ))
+    apu_nonblocking: bool = cfg_field(default=False, dump=True, desc=(
+        "True if an instruction of a unit shared by the cores (FPU, divide / square root, "
+        "divider) which holds the core until its result is there (divsqrt_stall, "
+        "shared_div_stall, ...) only holds its destination registers: the instructions "
+        "which do not use them go on, and the next instruction of a shared unit waits until "
+        "it is done (CV32E40P: its APU has one multi-cycle operation at a time). False: the "
+        "core waits (RI5CY)"
     ))
     fp32_latency: int = cfg_field(default=0, dump=True, desc=(
         "Pipeline registers of the FP32 FMA (C_LAT_FP32 of the core): an instruction using "

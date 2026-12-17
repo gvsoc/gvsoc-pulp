@@ -49,6 +49,7 @@ public:
     inline void event_resource_stall(int id, int64_t cycles);
     inline void event_div_account(iss_reg_t dividend, iss_reg_t divisor,
                                   bool is_signed, bool is_rem);
+    inline void event_fdivsqrt_account(uint64_t a, uint64_t b, bool is_sqrt, bool is_double);
     inline void event_scoreboard_stall(uint8_t reason);
     inline void event_load_load_account(int incr);
     // p.elw wasted cycles: `elw_cycles` -> PCCR[11] (perf_pipeline_stall_o);
@@ -66,6 +67,11 @@ private:
     int div_chunk_bits = 0;
     int div_stall = 0;
     int rem_stall = 0;
+
+    // The divide / square-root unit ending early on an exact FP32 result
+    // (divsqrt_exact_bandwidth > 0): its cost then
+    int divsqrt_exact_bandwidth = 0;
+    int divsqrt_exact_stall = 0;
 
     int64_t imiss_start_cyclestamp;
     int64_t cycles_start_cyclestamp;

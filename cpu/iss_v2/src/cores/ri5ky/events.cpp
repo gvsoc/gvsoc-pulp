@@ -41,6 +41,9 @@ void Ri5kyEvents::start()
             config->divsqrt_bandwidth, 0, config->divsqrt_stall);
         this->iss.resources.bind(RESOURCE_DIVSQRT_SMALL, parent, "divsqrt", 1, 0,
             config->divsqrt_small_bandwidth, 0, config->divsqrt_small_stall);
+        // An exact FP32 result, if the unit ends early on it
+        this->divsqrt_exact_bandwidth = config->divsqrt_exact_bandwidth;
+        this->divsqrt_exact_stall = config->divsqrt_exact_stall;
     }
 
     // The 64-bit ALU and the divider of the APU, shared by the cores of the
@@ -51,6 +54,7 @@ void Ri5kyEvents::start()
     {
         this->iss.resources.bind(RESOURCE_INT64, scope, "int64", nb_fpu, fpu, 1, 0);
     }
+    this->iss.resources.set_nonblocking(config->apu_nonblocking);
     if (shared && config->shared_div_chunk_bits > 0)
     {
         this->iss.resources.bind(RESOURCE_INT_DIV, scope, "int_div", nb_fpu, fpu, 0, 0);

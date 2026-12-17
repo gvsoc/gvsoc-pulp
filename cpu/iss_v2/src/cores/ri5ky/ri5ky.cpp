@@ -64,5 +64,8 @@ void Ri5ky::start()
         this->iss.resources.attach_tag("sfdiv", Ri5kyEvents::RESOURCE_DIVSQRT_SMALL);
         // The Int64 instructions, on the 64-bit ALU
         this->iss.resources.attach_tag("int64", Ri5kyEvents::RESOURCE_INT64);
+        // The 32-bit divides, on the shared divider when the core has one,
+        // their cost set by Ri5kyEvents::event_div_account
+        this->iss.resources.attach_tag("div", Ri5kyEvents::RESOURCE_INT_DIV);
     }
 }

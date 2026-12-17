@@ -8,6 +8,8 @@
 
 #include "cpu/iss_v2/include/cores/ri5ky/csr.hpp"
 #include <vp/vp.hpp>
+#include <cmath>
+#include <cstring>
 #include <cpu/iss_v2/include/cores/ri5ky/events.hpp>
 #include <cpu/iss_v2/include/event/event_implem.hpp>
 
@@ -177,6 +179,29 @@ inline void Ri5kyEvents::event_insn_latency_account(iss_insn_t *insn,
     this->iss.exec.stall_cycles_inc(latency);
 }
 
+inline void Ri5kyEvents::event_fdivsqrt_account(uint64_t a, uint64_t b, bool is_sqrt,
+    bool is_double)
+{
+    // The iterative unit (CVFPU THMULTI, the C910 radix-16 SRT) ends its
+    // iterations as soon as the partial remainder is zero: an exact result
+    // costs less (FP32 only, the smaller formats take a few rounds anyway)
+    if (this->divsqrt_exact_bandwidth > 0 && !is_double)
+    {
+        float x, y;
+        uint32_t a32 = a, b32 = b;
+        memcpy(&x, &a32, 4);
+        memcpy(&y, &b32, 4);
+        float r = is_sqrt ? std::sqrt(x) : x / y;
+        bool exact = std::isfinite(r) && r != 0 &&
+            (is_sqrt ? std::fma(r, r, -x) == 0 : std::fma(r, y, -x) == 0);
+        if (exact)
+        {
+            this->iss.resources.set_next_cost(RESOURCE_DIVSQRT,
+                this->divsqrt_exact_bandwidth, this->divsqrt_exact_stall);
+        }
+    }
+}
+
 inline void Ri5kyEvents::event_div_account(iss_reg_t dividend, iss_reg_t divisor,
                                             bool is_signed, bool is_rem)
 {
@@ -201,8 +226,10 @@ inline void Ri5kyEvents::event_div_account(iss_reg_t dividend, iss_reg_t divisor
         {
             chunks = 1;
         }
+        // Accounted when the divide retires (tag div, Ri5ky::start), whose
+        // destination a non-blocking unit holds
         int stall = chunks + (is_rem ? this->rem_stall : this->div_stall);
-        if (this->iss.resources.use(RESOURCE_INT_DIV, chunks, stall))
+        if (this->iss.resources.set_next_cost(RESOURCE_INT_DIV, chunks, stall))
         {
             return;
         }
