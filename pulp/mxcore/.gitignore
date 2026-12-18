@@ -1,0 +1,20 @@
+/.clang-format
+
+# Shared test data and simulation outputs.
+/testdata/input/
+/testdata/golden/
+/work/regression/
+/tb/output_tb/
+/tb_v2/output_tb_v2/
+/build/
+
+# Local simulation waveforms and logs.
+*.vcd
+*.fst
+*.wlf
+*.log
+transcript
+modelsim.ini
+
+# Archived benchmark data.
+/tb/test1/
