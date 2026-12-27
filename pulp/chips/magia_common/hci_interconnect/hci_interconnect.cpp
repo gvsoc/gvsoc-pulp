@@ -596,7 +596,21 @@ vp::IoReqStatus MagiaHciInterconnect::wide_input_req(vp::Block *__this, vp::IoRe
 
     in->pending = true;
     in->leaf = leaf;
-    _this->wide_claim_mask(req->get_addr(), req->get_size(), in->claim);
+    if (leaf == LEAF_HWPE && _this->cfg.hwpe_banks > 0)
+    {
+        // The HWPE port is hwpe_banks wide: the router requests all of them,
+        // from the bank of the address, whatever the size of the access
+        int first = _this->decode_bank(req->get_addr());
+        in->claim.clear();
+        for (int i = 0; i < (int)_this->cfg.hwpe_banks; i++)
+        {
+            in->claim.set((first + i) % (int)_this->cfg.nb_slaves);
+        }
+    }
+    else
+    {
+        _this->wide_claim_mask(req->get_addr(), req->get_size(), in->claim);
+    }
     _this->leaf_port[leaf] = id;
 
     _this->fsm_event.enqueue(0);

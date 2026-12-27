@@ -255,3 +255,5 @@ class MagiaDSE:
     REDMULE_H                   = 8
     REDMULE_W                   = 8
     REDMULE_PIPE                = 1
+    # RedMulE MisalignedAccess: the HCI port is one bank wider
+    REDMULE_MISALIGNED_ACCESS   = True

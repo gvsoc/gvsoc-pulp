@@ -108,7 +108,7 @@ class MagiaTileTcdm(gvsoc.systree.Component):
     WIDE_REDMULE      = MagiaHciInterconnect.WIDE_REDMULE
     NB_WIDE           = 4
 
-    def __init__(self, parent, name, nb_cluster_cores: int):
+    def __init__(self, parent, name, nb_cluster_cores: int, redmule_banks: int):
         super().__init__(parent, name)
 
         self.nb_cluster_cores = nb_cluster_cores
@@ -121,7 +121,8 @@ class MagiaTileTcdm(gvsoc.systree.Component):
             nb_masters=nb_narrow,
             nb_slaves=nb_banks,
             interleaving_width=int(math.log2(MagiaArch.BYTES_PER_WORD)),
-            redmule=True))
+            redmule=True,
+            hwpe_banks=redmule_banks))
 
         for i in range(nb_banks):
             bank = Memory(self, f'bank_{i}', config=MemoryV3Config(
@@ -245,7 +246,15 @@ class MagiaV4Tile(gvsoc.systree.Component):
         #
 
         # Data scratchpad
-        l1_tcdm = MagiaTileTcdm(self, f'tile-{tid}-tcdm', nb_cluster_cores=nb_cluster_cores)
+        # RedMulE TCDM port: ARRAY_HEIGHT * (PIPE_REGS + 1) FP16 elements (RTL
+        # DATA_W), plus one bank with MisalignedAccess (magia_isle RedmuleHciW)
+        redmule_elem_size = 2 # max number of bytes per element (FP16)
+        redmule_port_bytes = tree.redmule_h * (MagiaDSE.REDMULE_PIPE + 1) * redmule_elem_size
+        redmule_banks = redmule_port_bytes // MagiaArch.BYTES_PER_WORD
+        if MagiaDSE.REDMULE_MISALIGNED_ACCESS:
+            redmule_banks += 1
+        l1_tcdm = MagiaTileTcdm(self, f'tile-{tid}-tcdm', nb_cluster_cores=nb_cluster_cores,
+            redmule_banks=redmule_banks)
         for i in range(MagiaArch.HCI_NB_ARBITERS):
             hci_ctrl.o_ARB_CTRL(i, l1_tcdm.i_ARB_CTRL(i))
 
@@ -292,10 +301,7 @@ class MagiaV4Tile(gvsoc.systree.Component):
         idma_obi2axi = RegDmaV3(self, f'tile-{tid}-idma-obi2axi',
             config=self.idma_config(axi_to_obi=False))
 
-        # Redmule. The TCDM port is ARRAY_HEIGHT * (PIPE_REGS + 1) FP16
-        # elements wide, as in the RTL (DATA_W).
-        redmule_elem_size = 2 # max number of bytes per element (FP16)
-        redmule_port_bytes = tree.redmule_h * (MagiaDSE.REDMULE_PIPE + 1) * redmule_elem_size
+        # Redmule, moving redmule_port_bytes per access
         redmule = LightRedmule(self, f'tile-{tid}-redmule',
                                     tcdm_bank_width     = MagiaArch.BYTES_PER_WORD,
                                     tcdm_bank_number    = redmule_port_bytes // MagiaArch.BYTES_PER_WORD,

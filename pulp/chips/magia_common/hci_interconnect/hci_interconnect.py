@@ -38,6 +38,12 @@ class MagiaHciInterconnectConfig(Config):
         "RedMulE leaf of the wide tree (RTL NumHwpe 1). Without it the tree has "
         "the 4 DMA leaves only"
     ))
+    hwpe_banks: int = cfg_field(default=0, dump=True, desc=(
+        "Width of the RedMulE port in banks. Every RedMulE access takes this many "
+        "banks from the bank of its address, as the HCI router does with the full "
+        "port width (one more bank with RedMulE MisalignedAccess). 0: the banks "
+        "the access spans"
+    ))
     qos_num: int = cfg_field(default=1, dump=True, desc=(
         "Default numerator of every arbiter, used while its ARB_CTRL "
         "denominator is 0 (magia_tile_pkg HCI_QOS_NUM)"
