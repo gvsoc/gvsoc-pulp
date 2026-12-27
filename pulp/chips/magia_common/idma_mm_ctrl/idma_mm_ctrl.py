@@ -18,6 +18,17 @@
 
 import gvsoc.systree
 from gvsoc.signature import IoV2SingleReq
+from config_tree import Config, cfg_field
+
+
+class IdmaMmCtrlConfig(Config):
+    """Configuration of the memory-mapped controller of the iDMA channels."""
+
+    max_num_streams: int = cfg_field(default=16, desc=(
+        "MaxNumStreams of the idma_reg32_3d register file: the length of its "
+        "STATUS, NEXT_ID and DONE_ID arrays, which the user registers follow"
+    ))
+
 
 class iDMA_mm_ctrl(gvsoc.systree.Component):
     """Memory-mapped controller of the two iDMA channels of a tile.
@@ -31,9 +42,11 @@ class iDMA_mm_ctrl(gvsoc.systree.Component):
 
     def __init__(self,
                 parent: gvsoc.systree.Component,
-                name: str):
+                name: str,
+                max_num_streams: int=16):
 
-        super().__init__(parent, name)
+        super().__init__(parent, name,
+            config=IdmaMmCtrlConfig(max_num_streams=max_num_streams))
 
         self.add_sources(['pulp/chips/magia_common/idma_mm_ctrl/idma_mm_ctrl.cpp'])
 

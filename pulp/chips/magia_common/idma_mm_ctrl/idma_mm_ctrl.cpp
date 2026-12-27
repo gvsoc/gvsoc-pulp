@@ -20,6 +20,7 @@
 
 #include <vp/vp.hpp>
 #include <vp/itf/io_v2.hpp>
+#include <pulp/chips/magia_common/idma_mm_ctrl/idma_mm_ctrl/idma_mm_ctrl_config.hpp>
 
 /*
  * Memory-mapped controller of the two iDMA channels of the tile, as the RTL
@@ -55,7 +56,9 @@ private:
     static vp::IoRespAck channel_resp(vp::Block *__this, vp::IoReq *req, int channel);
     static void channel_retry(vp::Block *__this, int channel, vp::IoRetryChannel retry_channel);
     // True if the offset is one of the idma_reg32_3d registers
-    static bool is_valid_offset(uint64_t offset);
+    bool is_valid_offset(uint64_t offset);
+
+    IdmaMmCtrlConfig cfg;
 
     vp::Trace trace;
     vp::IoSlave input_itf{&iDMA_mm_ctrl::req};
@@ -68,7 +71,7 @@ private:
 };
 
 iDMA_mm_ctrl::iDMA_mm_ctrl(vp::ComponentConf &config)
-    : vp::Component(config)
+    : vp::Component(config, this->cfg)
 {
     this->traces.new_trace("trace", &this->trace, vp::DEBUG);
 
@@ -80,13 +83,15 @@ iDMA_mm_ctrl::iDMA_mm_ctrl(vp::ComponentConf &config)
 bool iDMA_mm_ctrl::is_valid_offset(uint64_t offset)
 {
     if ((offset & 0x3) != 0) return false;
-    // CONF, then the STATUS, NEXT_ID and DONE_ID multiregs
-    if (offset <= 0xC0) return true;
+    // CONF, then the STATUS, NEXT_ID and DONE_ID multiregs of
+    // max_num_streams entries
+    uint64_t user_high = 0x4 + 12 * this->cfg.max_num_streams;
+    if (offset < user_high) return true;
+    // MULTICAST_MASK and COLLECTIVE_SEL: user_high and user_low of the
+    // iDMA fork, after the multiregs, which a channel without them refuses
+    if (offset == user_high || offset == user_high + 4) return true;
     switch (offset)
     {
-        // MULTICAST_MASK and COLLECTIVE_SEL: user_high and user_low of the
-        // iDMA fork, which a channel without them refuses
-        case 0xC4: case 0xC8:
         case 0xD0: case 0xD8: case 0xE0:
         case 0xE8: case 0xF0: case 0xF8:
         case 0x100: case 0x108: case 0x110:
@@ -102,7 +107,7 @@ vp::IoReqStatus iDMA_mm_ctrl::req(vp::Block *__this, vp::IoReq *req)
     int channel = addr / IDMA_CHANNEL_SIZE;
     uint64_t offset = addr % IDMA_CHANNEL_SIZE;
 
-    if (channel >= IDMA_NB_CHANNELS || !is_valid_offset(offset))
+    if (channel >= IDMA_NB_CHANNELS || !_this->is_valid_offset(offset))
     {
         _this->trace.force_warning("Invalid iDMA register access (offset: 0x%lx, is_write: %d)\n",
             addr, req->get_is_write());

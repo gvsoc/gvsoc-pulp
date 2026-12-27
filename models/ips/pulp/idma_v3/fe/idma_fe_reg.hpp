@@ -54,7 +54,8 @@ class IdmaBackend;
  * two more transfer registers give the AXI user bits of the writes of the
  * transfer, user = {user_high, user_low[user_low_width-1:0]}:
  *
- *   0x0C4 / 0x0C8      user_high / user_low
+ *   0x004 + 4 (3N)     user_high (0x0C4 with N = 16)
+ *   0x004 + 4 (3N + 1) user_low
  *
  * With reg64 (idma_reg64_*, the register file of Cheshire), every transfer
  * register has its high half at +4 (0x0D4 dst high, 0x0DC src high, ...,

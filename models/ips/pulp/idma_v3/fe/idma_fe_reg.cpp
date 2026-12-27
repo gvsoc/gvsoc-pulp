@@ -34,8 +34,9 @@
 #define REG_DST_STRIDE_3    0x100
 #define REG_SRC_STRIDE_3    0x108
 #define REG_REPS_3          0x110
-#define REG_USER_HIGH       0x0C4
-#define REG_USER_LOW        0x0C8
+// The user registers follow the per-stream arrays: user_high at
+// REG_STREAM_BASE + 12 * max_num_streams (0x0C4 with 16 streams, 0x01C with
+// 2), then user_low
 
 #define CONF_DECOUPLE_RW_BIT 0
 #define CONF_DECOUPLE_AW_BIT 1
@@ -131,7 +132,7 @@ IdmaFeReg::IdmaFeReg(vp::Component *top, int nb_ports, int nb_streams, int nb_ev
     }
     // The user registers follow the arrays, the user field fits the 64 bits
     // of the transfer's user
-    if (user_low_width > 0 && (REG_STREAM_BASE + 12 * max_num_streams > REG_USER_HIGH ||
+    if (user_low_width > 0 && (REG_STREAM_BASE + 12 * max_num_streams + 8 > REG_DST_ADDR ||
         user_low_width > 32))
     {
         this->trace.fatal("Invalid user registers (max_num_streams: %d, user_low_width: %d)\n",
@@ -348,20 +349,20 @@ vp::IoReqStatus IdmaFeReg::access(RegPort *port, uint64_t offset, bool is_write,
                 port_id, offset);
             req->set_resp_status(vp::IO_RESP_INVALID);
             return vp::IO_REQ_DONE;
-        case REG_USER_HIGH:
-        case REG_USER_LOW:
-            if (_this->user_low_width > 0)
+        default:
+        {
+            // The user registers, after the per-stream arrays
+            uint64_t user_high = REG_STREAM_BASE + 12 * max_num_streams;
+            if (_this->user_low_width > 0 && (offset == user_high || offset == user_high + 4))
             {
-                reg = offset == REG_USER_HIGH ? &port->user_high : &port->user_low;
+                reg = offset == user_high ? &port->user_high : &port->user_low;
                 break;
             }
-            // No user registers: invalid like any other offset
-            [[fallthrough]];
-        default:
             _this->trace.force_warning("Invalid register access (port: %d, offset: 0x%lx)\n",
                 port_id, offset);
             req->set_resp_status(vp::IO_RESP_INVALID);
             return vp::IO_REQ_DONE;
+        }
     }
 
     if (is_write)

@@ -94,8 +94,9 @@ class RegDmaV3Config(Config):
     ))
 
     magia_user_regs: bool = cfg_field(default=False, desc=(
-        "User registers of the MAGIA iDMA fork (not upstream): user_high at "
-        "0x0C4 and user_low at 0x0C8 give the AXI user bits of the writes of "
+        "User registers of the MAGIA iDMA fork (not upstream): user_high and "
+        "user_low, right after the DONE_ID array (0x0C4 and 0x0C8 with 16 "
+        "streams, 0x01C and 0x020 with 2), give the AXI user bits of the writes of "
         "a transfer, {user_high, user_low[user_low_width-1:0]}, sent when "
         "write.axi.user_width is set. Off: no user registers, as upstream."
     ))
