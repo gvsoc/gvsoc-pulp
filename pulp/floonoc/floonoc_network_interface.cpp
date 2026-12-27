@@ -265,6 +265,18 @@ void NetworkQueue::enqueue_router_req(vp::IoReq *req, bool is_address,
                 router_req->initiator_addr = burst_base;
                 *router_req->arg_get(FlooNoc::REQ_DEST_ID) =
                     (void *)(long)entry->node_id;
+
+                // Stash details about ongoin reduction request to multicast the 
+                // ack once it reaches the destination
+                int effective_op = (int)(long)*router_req->arg_get(FlooNoc::REQ_COLL_OP);
+                if (!is_address && req->get_is_write() &&
+                    FlooNoc::is_write_reduction_op(effective_op))
+                {
+                    uint64_t reduction_mask =
+                        (uint64_t)(long)*router_req->arg_get(FlooNoc::REQ_COLL_MASK);
+                    this->ni.pending_local_reductions[{burst_base, reduction_mask}] =
+                        {req, wide, size};
+                }
             }
         }
         else
@@ -316,12 +328,16 @@ void NetworkQueue::send_router_req()
         }
     }
 
-    // Get the current burst to be processed
-    this->trace.msg(vp::Trace::LEVEL_DEBUG,
-                    "Handling addr burst (burst: %p, offset: 0x%x, size: 0x%x, "
-                    "is_write: %d, op: %d)\n",
-                    burst, burst->get_addr(), burst->get_size(),
-                    burst->get_is_write(), burst->get_opcode());
+    // Get the current burst to be processed. `burst` is NULL for a
+    // reduction-ack echo's root request.
+    if (burst != NULL)
+    {
+        this->trace.msg(vp::Trace::LEVEL_DEBUG,
+                        "Handling addr burst (burst: %p, offset: 0x%x, size: 0x%x, "
+                        "is_write: %d, op: %d)\n",
+                        burst, burst->get_addr(), burst->get_size(),
+                        burst->get_is_write(), burst->get_opcode());
+    }
 
     // Note that the router may not grant the request if its input queue is
     // full. In this case we must stall the network interface
@@ -626,19 +642,6 @@ bool NetworkInterface::handle_request(FloonocNode *node, vp::IoReq *req,
         {
             bool is_stalled = false;
 
-            if (req->get_is_write() &&
-                FlooNoc::is_write_reduction_op(req->get_int(FlooNoc::REQ_COLL_OP)))
-            {
-                // This write converges with other independent contributions
-                vp::IoReq *committed_req = NULL;
-                if (!this->noc->handle_write_reduction_contribution(req, &committed_req))
-                {
-                    // Wait until the reduction group completes.
-                    return false;
-                }
-                req = committed_req;
-            }
-
             // Received a address request from a router.
             // Handle it by sending it to the target network interface and
             // then sending the response packets back respecting the
@@ -748,19 +751,30 @@ void NetworkInterface::handle_response(vp::IoReq *req)
     {
         vp::IoReq *burst = *(vp::IoReq **)req->arg_get(FlooNoc::REQ_BURST);
 
-        this->trace.msg(
-            vp::Trace::LEVEL_TRACE,
-            "Reducing remaining size of burst (burst: %p, size: %d, "
-            "req: %p, size %d)\n",
-            burst, *(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE),
-            req, req->get_size());
-        *(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE) -=
-            req->get_size();
+        bool is_write_reduction =
+            FlooNoc::is_write_reduction_op(req->get_int(FlooNoc::REQ_COLL_OP));
 
-        // If `req` is a write-reduction accumulator chunk, release its other 
-        // contributions by multicasting a reduction-ack as soon as it completes
-        if (this->noc->has_pending_reduction_others(req))
+        if (!is_write_reduction)
         {
+            this->trace.msg(
+                vp::Trace::LEVEL_TRACE,
+                "Reducing remaining size of burst (burst: %p, size: %d, "
+                "req: %p, size %d)\n",
+                burst, *(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE),
+                req, req->get_size());
+            // Count down how much of the burst is still to be received
+            *(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE) -=
+                req->get_size();
+        }
+
+        if (is_write_reduction)
+        {
+            int64_t inject_time =
+                (int64_t)(long)*req->arg_get(FlooNoc::REQ_INJECT_TIME);
+            this->noc->stat_collective_completed++;
+            this->noc->stat_collective_completion_latency +=
+                this->time.get_engine()->get_time() - inject_time;
+
             vp::IoReq *echo = new vp::IoReq();
             echo->init();
             echo->arg_alloc(FlooNoc::REQ_NB_ARGS);
@@ -780,15 +794,20 @@ void NetworkInterface::handle_response(vp::IoReq *req)
             *echo->arg_get(FlooNoc::REQ_INJECT_TIME) =
                 *req->arg_get(FlooNoc::REQ_INJECT_TIME);
             *echo->arg_get(FlooNoc::REQ_IS_REDUCTION_ACK) = (void *)true;
-            echo->set_addr(req->get_addr());
+
+            // Use the original application-visible address.
+            echo->set_addr(req->initiator_addr);
             echo->set_size(1);
             echo->set_data(new uint8_t[1]);
             echo->set_is_write(true);
 
+            // Multicast the ack for the finished reduction
             this->rsp_queue.push_collective_req(echo);
         }
 
-        if (*(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE) == 0)
+        // For a write-reduction, the multicast echo above gives the ack.
+        if (!is_write_reduction &&
+            *(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE) == 0)
         {
             this->trace.msg(vp::Trace::LEVEL_DEBUG,
                             "Finished burst (burst: %p)\n", burst);
@@ -806,12 +825,28 @@ void NetworkInterface::complete_reduction_ack_echo(vp::IoReq *echo)
 {
     uint64_t addr = echo->get_addr();
     uint64_t mask = (uint64_t)(long)*echo->arg_get(FlooNoc::REQ_COLL_MASK);
-    int my_router_id = this->router[NetworkInterface::NW_REQ]->node_id;
 
-    vp::IoReq *other = this->noc->take_pending_reduction_other(addr, mask, my_router_id);
-    if (other != NULL)
+    auto it = this->pending_local_reductions.find({addr, mask});
+    if (it != this->pending_local_reductions.end())
     {
-        this->handle_response(other);
+        // This NI's own contribution to the group - whether it was merged
+        // away hop-by-hop or happened to survive as the accumulator itself
+        // (its natural return trip was deliberately suppressed, see
+        // handle_response) - is completed here, uniformly, exactly once.
+        //
+        // A reduction burst gets ack-ed by an echo one chunk at a time
+        vp::IoReq *burst = it->second.burst;
+        bool wide = it->second.wide;
+        uint64_t size = it->second.size;
+        this->pending_local_reductions.erase(it);
+
+        *(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE) -= size;
+        if (*(int *)burst->arg_get_last(NetworkInterface::REQ_REM_SIZE) == 0)
+        {
+            this->nb_pending_bursts[wide]--;
+            burst->get_resp_port()->resp(burst);
+        }
+        this->fsm_event.enqueue();
     }
 
     this->noc->handle_reduction_ack_echo_completion(echo);

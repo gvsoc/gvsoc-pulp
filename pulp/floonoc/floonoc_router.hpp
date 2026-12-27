@@ -26,7 +26,9 @@
 
 #include "floonoc.hpp"
 #include <array>
+#include <map>
 #include <queue>
+#include <utility>
 #include <vp/signal.hpp>
 #include <vp/stats/stats.hpp>
 #include <vp/vp.hpp>
@@ -98,6 +100,22 @@ class Router : public FloonocNode
     // parent's REQ_PEND_KIDS.
     vp::IoReq *fork_collective_child(vp::IoReq *parent, int dest_node,
                                      int next_state);
+
+    // [Collective Only] One in-flight hop-by-hop merge of write-reduction
+    // contributions converging on this router, identified by (addr, mask)
+    struct PendingRouterMerge
+    {
+        vp::IoReq *accumulator;
+        int received;
+        int expected;
+    };
+    std::map<std::pair<uint64_t, uint64_t>, PendingRouterMerge> pending_merges;
+
+    // [Collective Only] Number of branches (downstream neighbors, plus this
+    // router's own NI if it is itself a contributor) expected to converge
+    // here for a write-reduction group addressed to `dest_id` under `mask`.
+    // Computed through CollectiveRoutingPolicy::analyze().
+    int get_reduction_branches(int dest_id, uint64_t mask);
 
     std::vector<int> routing_table; // Index: dest_node -> Value: next_hop_node
     // Enable o_MAP_DIR routing

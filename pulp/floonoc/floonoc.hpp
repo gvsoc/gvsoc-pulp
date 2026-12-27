@@ -205,6 +205,10 @@ class FlooNoc : public vp::Component
     // Topology-specific collective fan-out policy, nullptr when disabled
     CollectiveRoutingPolicy *collective_policy = nullptr;
 
+    // [Collective Only] Maps an NI's node id to the id of the router it is
+    // directly attached to, -1 if none.
+    std::vector<int> ni_to_router_id;
+
     // [Collective Only] Handles the completion of a collective request
     void handle_collective_completion(vp::IoReq *req);
 
@@ -213,26 +217,13 @@ class FlooNoc : public vp::Component
     // all-1s for LsbAnd).
     void init_reduction_identity(vp::IoReq *req);
 
-    // [Collective Only] Handles one independent write contribution to a
-    // write-triggered reduction/barrier converging on `req`'s address.
-    // `req` is the data-phase write that just arrived at its destination
-    // network interface. Returns false if the group is not yet complete.
-    // Returns true once complete and sets `*committed_req` to the request
-    // the caller should actually forward to the real target
-    bool handle_write_reduction_contribution(vp::IoReq *req, vp::IoReq **committed_req);
-
-    // [Collective Only] True once `accumulator`'s group has other
-    // contributors parked waiting to be released
-    bool has_pending_reduction_others(vp::IoReq *accumulator);
-
-    // [Collective Only] Returns the one contribution parked for (addr, mask)
-    // that was made by `node_id`.
-    // Called at each member NI a reduction-ack echo is forked to.
-    vp::IoReq *take_pending_reduction_other(uint64_t addr, uint64_t mask, int node_id);
-
     // [Collective Only] Walks up the fork tree freeing a reduction-ack
     // packet once all of its forked copies have been delivered
     void handle_reduction_ack_echo_completion(vp::IoReq *req);
+
+    // [Collective Only] Merges a forked collective child's response data
+    // into its parent's buffer according to the parent's REQ_COLL_OP.
+    void process_collective_operations(vp::IoReq *parent, vp::IoReq *req);
 
     vp::StatScalar stat_collective_requests;         // Number of collective requests injected
     vp::StatScalar stat_collective_children_total;   // Total forked children allocated
@@ -245,36 +236,6 @@ class FlooNoc : public vp::Component
 
     // [Collective Only] fp16 format descriptor
     static constexpr flexfloat_desc_t fp16_desc = {5, 10};
-
-    // [Collective Only] Merges a forked collective child's response data
-    // into its parent's buffer according to the parent's REQ_COLL_OP..
-    void process_collective_operations(vp::IoReq *parent, vp::IoReq *req);
-
-    // [Collective Only] One in-flight write-triggered reduction/barrier
-    // group, identified by (addr, op, mask)
-    struct PendingWriteReduction
-    {
-        uint64_t addr;
-        int op;
-        uint64_t mask;
-        vp::IoReq *accumulator;
-        int expected;
-        int received;
-        std::vector<vp::IoReq *> others;
-    };
-    std::vector<PendingWriteReduction> pending_write_reductions;
-
-    // [Collective Only] Other contributions of a just-completed
-    // write-reduction group, kept until a reduction-ack echo fans out and
-    // each member NI claims its own via take_pending_reduction_other().
-    struct PendingReductionAck
-    {
-        vp::IoReq *accumulator;
-        uint64_t addr;
-        uint64_t mask;
-        std::vector<vp::IoReq *> others;
-    };
-    std::vector<PendingReductionAck> pending_reduction_acks;
 
     // This block trace
     vp::Trace trace;

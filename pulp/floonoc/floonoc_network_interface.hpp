@@ -26,6 +26,8 @@
 
 #include "floonoc.hpp"
 #include <list>
+#include <map>
+#include <utility>
 #include <vp/signal.hpp>
 #include <vp/stats/stats.hpp>
 #include <vp/vp.hpp>
@@ -145,6 +147,18 @@ class NetworkInterface : public FloonocNode
     int get_rsp_nw(bool is_wide, bool is_write);
     // [Collective Only] Handles the local arrival of a forked copy of a reduction-ack
     void complete_reduction_ack_echo(vp::IoReq *echo);
+
+    // [Collective Only] One local write-reduction contribution still
+    // awaiting completion, keyed by (addr, mask). 
+    struct PendingLocalReduction
+    {
+        vp::IoReq *burst;
+        bool wide;
+        // Size of this one chunk
+        uint64_t size;
+    };
+    std::map<std::pair<uint64_t, uint64_t>, PendingLocalReduction> pending_local_reductions;
+
     // Pointer to top
     FlooNoc *noc;
     int ni_outstanding_reqs;

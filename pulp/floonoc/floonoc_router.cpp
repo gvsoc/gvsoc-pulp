@@ -188,9 +188,12 @@ void Router::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
 
             // Collective primitives fan-out
             int collective_op = req->get_int(FlooNoc::REQ_COLL_OP);
-            bool is_write_join = req->get_is_write() &&
+            bool is_write_reduction = req->get_is_write() &&
                                  FlooNoc::is_write_reduction_op(collective_op);
-            if (collective_op != FlooNoc::COLL_OP_UNICAST && !is_write_join)
+            // Only the data chunk takes the merge path.
+            bool is_address_chunk = req->get_int(FlooNoc::REQ_IS_ADDRESS);
+            bool is_write_join = is_write_reduction && !is_address_chunk;
+            if (collective_op != FlooNoc::COLL_OP_UNICAST && !is_write_reduction)
             {
                 std::vector<std::pair<int, int>> fanout;
                 bool local_member = false;
@@ -265,6 +268,75 @@ void Router::fsm_handler(vp::Block *__this, vp::ClockEvent *event)
                     req->set_int(FlooNoc::REQ_DEST_ID, to_node);
                     req->set_int(FlooNoc::REQ_COLL_STATE, fanout[0].second);
                 }
+            }
+            else if (is_write_join)
+            {
+                // Hop-by-hop reduction merge: combine contributions as they
+                // converge on this router
+                uint64_t mask =
+                    (uint64_t)(long)*req->arg_get(FlooNoc::REQ_COLL_MASK);
+                int expected = _this->get_reduction_branches(to_node, mask);
+
+                if (expected > 1)
+                {
+                    auto key = std::make_pair(req->get_addr(), mask);
+                    auto it = _this->pending_merges.find(key);
+                    if (it == _this->pending_merges.end())
+                    {
+                        // First branch to arrive here: hold it, wait for
+                        // the rest.
+                        queue->queue.pop();
+                        _this->pending_merges[key] = {req, 1, expected};
+                        in_queue_index += 1;
+                        if (in_queue_index == _this->num_queues)
+                        {
+                            in_queue_index = 0;
+                        }
+                        _this->fsm_event.enqueue();
+                        continue;
+                    }
+
+                    queue->queue.pop();
+                    PendingRouterMerge &merge = it->second;
+                    _this->noc->process_collective_operations(
+                        merge.accumulator, req);
+                    // Delete req internally created to process reduction collectives
+                    delete req;
+                    merge.received++;
+
+                    if (merge.received < merge.expected)
+                    {
+                        // Still waiting for more branches.
+                        in_queue_index += 1;
+                        if (in_queue_index == _this->num_queues)
+                        {
+                            in_queue_index = 0;
+                        }
+                        _this->fsm_event.enqueue();
+                        continue;
+                    }
+
+                    // Last branch arrived.
+                    _this->noc->stat_collective_reduction_merges++;
+                    vp::IoReq *accumulator = merge.accumulator;
+                    _this->pending_merges.erase(it);
+
+                    // Send accumulated redcution to next router
+                    int accum_next_node;
+                    _this->get_next_router_pos(to_node, accum_next_node);
+                    int accum_queue = _this->get_req_queue(accum_next_node);
+                    _this->collective_pending_queues[accum_queue].push(accumulator);
+
+                    in_queue_index += 1;
+                    if (in_queue_index == _this->num_queues)
+                    {
+                        in_queue_index = 0;
+                    }
+                    _this->fsm_event.enqueue();
+                    continue;
+                }
+                // expected <= 1: this router is not a convergence point for
+                // this group, forward exactly as today (falls through).
             }
 
             // Get the next node id. This takes care of deciding
@@ -552,6 +624,24 @@ vp::IoReq *Router::fork_collective_child(vp::IoReq *parent, int dest_node,
                     parent->get_int(FlooNoc::REQ_PEND_KIDS) + 1);
 
     return child;
+}
+
+// [Collective Only] Get this router's local branch count in the merge tree:
+// one per downstream neighbor, plus one more if this router's own NI is itself a contributor
+int Router::get_reduction_branches(int dest_id, uint64_t mask)
+{
+    // Translate `dest_id` (NI node id) into the corresponding router id.
+    if (dest_id >= 0 && dest_id < (int)this->noc->ni_to_router_id.size() &&
+        this->noc->ni_to_router_id[dest_id] != -1)
+    {
+        dest_id = this->noc->ni_to_router_id[dest_id];
+    }
+
+    std::vector<std::pair<int, int>> fanout;
+    bool local_member = false;
+    this->noc->collective_policy->analyze(this->node_id, dest_id, mask, 0,
+                                           fanout, local_member);
+    return (int)fanout.size() + (local_member ? 1 : 0);
 }
 
 void Router::reset(bool active)
