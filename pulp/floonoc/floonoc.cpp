@@ -204,7 +204,8 @@ FlooNoc::FlooNoc(vp::ComponentConf &config) : vp::Component(config, this->cfg)
     }
 
     // Build the NI-to-Router map from the links array
-    std::vector<int> ni_to_router_map(this->nb_nodes, -1);
+    std::vector<int> &ni_to_router_map = this->ni_to_router_id;
+    ni_to_router_map.assign(this->nb_nodes, -1);
     std::vector<int> ni_to_router_latency(this->nb_nodes, 1);
 
     for (int i = 0; i < this->links.size(); i++)
@@ -458,113 +459,6 @@ void FlooNoc::handle_collective_completion(vp::IoReq *req)
     {
         this->handle_collective_completion(parent);
     }
-}
-
-// Handles one independent write contribution to a write-triggered
-// reduction/barrier converging on `req`'s address
-bool FlooNoc::handle_write_reduction_contribution(vp::IoReq *req, vp::IoReq **committed_req)
-{
-    int op = req->get_int(FlooNoc::REQ_COLL_OP);
-    uint64_t addr = req->get_addr();
-    uint64_t mask = (uint64_t)(long)*req->arg_get(FlooNoc::REQ_COLL_MASK);
-
-    PendingWriteReduction *group = NULL;
-    for (PendingWriteReduction &candidate : this->pending_write_reductions)
-    {
-        if (candidate.addr == addr && candidate.op == op && candidate.mask == mask)
-        {
-            group = &candidate;
-            break;
-        }
-    }
-
-    if (group == NULL)
-    {
-        this->pending_write_reductions.push_back({});
-        group = &this->pending_write_reductions.back();
-        group->addr = addr;
-        group->op = op;
-        group->mask = mask;
-        group->accumulator = req;
-        group->expected = this->collective_policy->member_count(
-            req->get_int(FlooNoc::REQ_SRC_ID), mask);
-        group->received = 1;
-    }
-    else
-    {
-        this->process_collective_operations(group->accumulator, req);
-        group->others.push_back(req);
-        group->received++;
-        this->stat_collective_reduction_merges++;
-    }
-
-    if (group->received < group->expected)
-    {
-        return false;
-    }
-
-    // Group complete. Park the other contributions here and let
-    // NetworkInterface::handle_response() release them (via a
-    // reduction-ack echo) once the accumulator's own ack actually fires
-    this->pending_reduction_acks.push_back(
-        {group->accumulator, addr, mask, std::move(group->others)});
-
-    int64_t inject_time = (int64_t)(long)*req->arg_get(FlooNoc::REQ_INJECT_TIME);
-    this->stat_collective_completed++;
-    this->stat_collective_completion_latency +=
-        this->time.get_engine()->get_time() - inject_time;
-
-    *committed_req = group->accumulator;
-    *group = this->pending_write_reductions.back();
-    this->pending_write_reductions.pop_back();
-    return true;
-}
-
-// True once `accumulator`'s group has other contributors parked waiting
-// to be released
-bool FlooNoc::has_pending_reduction_others(vp::IoReq *accumulator)
-{
-    for (PendingReductionAck &group : this->pending_reduction_acks)
-    {
-        if (group.accumulator == accumulator)
-        {
-            return !group.others.empty();
-        }
-    }
-    return false;
-}
-
-// Returns (and forgets) the one contribution parked for (addr, mask) that
-// was made by `node_id`, or nullptr if `node_id` has none (e.g. it is the
-// group's own accumulator/destination)
-vp::IoReq *FlooNoc::take_pending_reduction_other(uint64_t addr, uint64_t mask, int node_id)
-{
-    for (size_t i = 0; i < this->pending_reduction_acks.size(); i++)
-    {
-        PendingReductionAck &group = this->pending_reduction_acks[i];
-        if (group.addr != addr || group.mask != mask)
-        {
-            continue;
-        }
-
-        for (size_t j = 0; j < group.others.size(); j++)
-        {
-            if (group.others[j]->get_int(FlooNoc::REQ_SRC_ID) == node_id)
-            {
-                vp::IoReq *other = group.others[j];
-                group.others[j] = group.others.back();
-                group.others.pop_back();
-                if (group.others.empty())
-                {
-                    this->pending_reduction_acks[i] = std::move(this->pending_reduction_acks.back());
-                    this->pending_reduction_acks.pop_back();
-                }
-                return other;
-            }
-        }
-        return NULL;
-    }
-    return NULL;
 }
 
 // Walks up the fork tree freeing a reduction-ack echo packet (and its
