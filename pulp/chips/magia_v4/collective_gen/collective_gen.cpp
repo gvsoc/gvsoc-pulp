@@ -14,10 +14,13 @@
  * Collective generator of a MAGIA tile (collective_gen.sv), on the narrow AXI
  * port of the tile towards the NoC.
  *
- * The RTL is combinational: a write whose address bits 31:28 are 0xB leaves
- * with them cleared and with AW user {collective_mask, collective_op}, the
- * values of the tile's collective registers; every other write has user 0,
- * the reads and the responses go through unchanged.
+ * The RTL is combinational: a write to the collective page of any tile
+ * leaves at an unchanged address with AW user {collective_mask,
+ * collective_op}, the values of the tile's collective registers, and is an
+ * error with collective_op 0 (unicast). Every other request has user 0 and
+ * goes through if it goes to the L2 or to the window of another tile; the
+ * rest (a read of a page, the own window, an unmapped address) is answered
+ * with an error (axi_err_gate). The responses go through unchanged.
  *
  * Here too everything happens in the cycle of the request. Requests which are
  * not collectives go through as they are: their user bits are already 0, the
@@ -50,8 +53,12 @@ private:
     static void coll_mask_sync(vp::Block *__this, uint32_t value);
     static void coll_op_sync(vp::Block *__this, uint32_t value);
 
-    // True if the request is a write of the collective window
-    bool is_collective(vp::IoReq *req);
+    // True if addr is in the collective page of a tile
+    bool is_page(uint64_t addr);
+    // True if addr is in the L2 or in the window of another tile
+    bool is_remote(uint64_t addr);
+    // Answer the request with an error
+    vp::IoReqStatus error(vp::IoReq *req, const char *what);
     // Send a collective write beat, as a copy carrying the user bits
     vp::IoReqStatus send_collective(vp::IoReq *req);
 
@@ -111,10 +118,37 @@ void CollectiveGen::coll_op_sync(vp::Block *__this, uint32_t value)
     _this->coll_op = value & ((1 << _this->cfg.op_bits) - 1);
 }
 
-bool CollectiveGen::is_collective(vp::IoReq *req)
+bool CollectiveGen::is_page(uint64_t addr)
 {
-    return req->get_opcode() == vp::WRITE && req->get_data() != NULL &&
-        ((req->get_addr() >> 28) & 0xF) == (uint64_t)this->cfg.window;
+    uint64_t mesh_end = this->cfg.mesh_base + this->cfg.nb_tiles * this->cfg.window_size;
+    if (addr < (uint64_t)this->cfg.mesh_base || addr >= mesh_end)
+    {
+        return false;
+    }
+    uint64_t offset = (addr - this->cfg.mesh_base) & (this->cfg.window_size - 1);
+    return (offset & ~(uint64_t)(this->cfg.page_size - 1)) == (uint64_t)this->cfg.page_offset;
+}
+
+bool CollectiveGen::is_remote(uint64_t addr)
+{
+    uint64_t mesh_end = this->cfg.mesh_base + this->cfg.nb_tiles * this->cfg.window_size;
+    if (addr >= (uint64_t)this->cfg.l2_base && addr <= 0xFFFFFFFFULL)
+    {
+        return true;
+    }
+    if (addr < (uint64_t)this->cfg.mesh_base || addr >= mesh_end)
+    {
+        return false;
+    }
+    return (addr & ~(uint64_t)(this->cfg.window_size - 1)) != (uint64_t)this->cfg.tile_base;
+}
+
+vp::IoReqStatus CollectiveGen::error(vp::IoReq *req, const char *what)
+{
+    this->trace.force_warning("%s (addr: 0x%lx, is_write: %d)\n", what, req->get_addr(),
+        req->get_opcode() == vp::WRITE);
+    req->set_resp_status(vp::IO_RESP_INVALID);
+    return vp::IO_REQ_DONE;
 }
 
 vp::IoReqStatus CollectiveGen::send_collective(vp::IoReq *req)
@@ -127,7 +161,7 @@ vp::IoReqStatus CollectiveGen::send_collective(vp::IoReq *req)
     vp::IoReq *copy = this->allocator->alloc();
     copy->prepare();
     copy->set_opcode(req->get_opcode());
-    copy->set_addr(req->get_addr() & 0x0FFFFFFFULL);
+    copy->set_addr(req->get_addr());
     copy->set_size(req->get_size());
     memcpy(copy->get_data(), req->get_data(), req->get_size());
     if (req->get_strb() != NULL)
@@ -180,9 +214,25 @@ vp::IoReqStatus CollectiveGen::in_req(vp::Block *__this, vp::IoReq *req)
 {
     CollectiveGen *_this = (CollectiveGen *)__this;
 
-    if (_this->is_collective(req))
+    uint64_t addr = req->get_addr();
+    bool write = req->get_opcode() == vp::WRITE;
+    bool page = _this->is_page(addr);
+
+    // Every beat of a burst carries its address, all in the same page
+    if (page && write)
     {
+        if (_this->coll_op == 0)
+        {
+            return _this->error(req, "Unicast write to a collective page");
+        }
+        // The masters of the narrow port send no address-only writes
+        _this->traces.assert(req->get_data() != NULL,
+            "address-only write to a collective page (addr: 0x%lx)", addr);
         return _this->send_collective(req);
+    }
+    if (page || !_this->is_remote(addr))
+    {
+        return _this->error(req, "Access to an address that does not leave the tile");
     }
 
     return _this->out.req(req);

@@ -20,67 +20,97 @@ from gvrun.attribute import Tree, Value
 from gvrun.parameter import TargetParameter
 
 class MagiaArch:
-    # Single tile address map from magia_tile_pkg.sv
+    # Address map of hw/rdl/magia_addrmap.rdl (magia_addrmap_pkg.sv), the map
+    # of the RTL and of the SDK (tile_addr_map.h). Three parts:
     #
-    # Convention: *_SIZE is the real size of the window in bytes and *_ADDR_END
-    # is its last byte, so a window covers [START, START + SIZE - 1] and the
-    # next one opens at END + 1. The addresses seen by software are the ones of
-    # the RTL map, so the SDK's own copy of the map stays valid.
+    # - the local region, at the same addresses in every tile and reachable
+    #   only from inside it: an alias of the whole TCDM (the shared L1, then
+    #   the private stack) and the control registers of the tile;
+    # - the mesh window of every tile, MESH_BASE + tile * TILE_WINDOW_SIZE,
+    #   reachable from every tile through the NoC: the L1 (the stack above it
+    #   is blocked), the mailbox and the page of the narrow collectives;
+    # - the L2, up to the end of the address space.
     #
-    # With true sizes the tile L1 windows and the L2 window are whole,
-    # page-aligned multiples of the 4 KiB AXI page, which lets the NoC keep its
-    # burst-legality check enabled: a burst can never straddle two targets.
-    REDMULE_CTRL_ADDR_START = 0x0000_0100
-    REDMULE_CTRL_SIZE       = 0x0000_0100
-    REDMULE_CTRL_ADDR_END   = REDMULE_CTRL_ADDR_START + REDMULE_CTRL_SIZE - 1
-    IDMA_CTRL_ADDR_START    = REDMULE_CTRL_ADDR_END + 1
-    IDMA_CTRL_SIZE          = 0x0000_0400
-    IDMA_CTRL_ADDR_END      = IDMA_CTRL_ADDR_START + IDMA_CTRL_SIZE - 1
-    FSYNC_CTRL_ADDR_START   = IDMA_CTRL_ADDR_END + 1
-    FSYNC_CTRL_SIZE         = 0x0000_0100
-    FSYNC_CTRL_ADDR_END     = FSYNC_CTRL_ADDR_START + FSYNC_CTRL_SIZE - 1
-    CTRL_EU_ADDR_START      = FSYNC_CTRL_ADDR_END + 1
-    CTRL_EU_SIZE            = 0x0000_1000
-    CTRL_EU_ADDR_END        = CTRL_EU_ADDR_START + CTRL_EU_SIZE - 1
-    # Control registers of Spatz (0x1700), of the cluster (0x1740) and of
-    # the collectives (0x1800), one window for tile_ctrl
-    TILE_CTRL_ADDR_START    = CTRL_EU_ADDR_END + 1
-    TILE_CTRL_SIZE          = 0x0000_0200
-    TILE_CTRL_ADDR_END      = TILE_CTRL_ADDR_START + TILE_CTRL_SIZE - 1
-    # Cluster event unit: the direct links of the cluster cores, then the
-    # view of the other masters
-    CLUSTER_EU_DIRECT_START = TILE_CTRL_ADDR_END + 1
-    CLUSTER_EU_DIRECT_SIZE  = 0x0000_1000
-    CLUSTER_EU_DIRECT_END   = CLUSTER_EU_DIRECT_START + CLUSTER_EU_DIRECT_SIZE - 1
-    CLUSTER_EU_ADDR_START   = CLUSTER_EU_DIRECT_END + 1
-    CLUSTER_EU_SIZE         = 0x0000_1000
-    CLUSTER_EU_ADDR_END     = CLUSTER_EU_ADDR_START + CLUSTER_EU_SIZE - 1
-    TILE_PERIPH_ADDR_END    = CLUSTER_EU_ADDR_END
-    RESERVED_ADDR_START     = TILE_PERIPH_ADDR_END + 1
-    RESERVED_SIZE           = 0x0001_0000 - RESERVED_ADDR_START
-    RESERVED_ADDR_END       = RESERVED_ADDR_START + RESERVED_SIZE - 1
-    STACK_ADDR_START        = RESERVED_ADDR_END + 1
+    # Convention: *_SIZE is the size of the region in bytes and *_ADDR_END its
+    # last byte, so a region covers [START, START + SIZE - 1]. The windows of
+    # the tiles and of the L2 are whole multiples of the 4 KiB AXI page, which
+    # lets the NoC keep its burst-legality check: a burst never straddles two
+    # targets.
+
+    # Local region
+    L1_ALIAS_ADDR_START     = 0x0000_0000
+    L1_SIZE                 = 0x000F_0000
+    STACK_ADDR_START        = 0x000F_0000
     STACK_SIZE              = 0x0001_0000
     STACK_ADDR_END          = STACK_ADDR_START + STACK_SIZE - 1
-    L1_ADDR_START           = STACK_ADDR_END + 1
-    L1_SIZE                 = 0x000E_0000
-    L1_ADDR_END             = L1_ADDR_START + L1_SIZE - 1
-    L1_TILE_OFFSET          = 0x0010_0000
-    L2_ADDR_START           = 0xC000_0000
-    # Default L2 size, overridden by the l2_size target parameter: the L2
-    # window of the RTL (magia_tile_pkg.sv), up to 0xFFFF_FFFF. It holds the
-    # stdout address, which the testbench L2 takes as any other write.
-    L2_SIZE                 = 0x4000_0000
+    IDMA_CTRL_ADDR_START    = 0x0018_0000
+    IDMA_CTRL_SIZE          = 0x0000_0400
+    HCI_CTRL_ADDR_START     = 0x0018_1000
+    HCI_CTRL_SIZE           = 0x0000_0040
+    CLUSTER_CTRL_ADDR_START = 0x0019_0000
+    CLUSTER_CTRL_SIZE       = 0x0000_0080
+    SPATZ_CTRL_ADDR_START   = 0x0019_1000
+    SPATZ_CTRL_SIZE         = 0x0000_0100
+    REDMULE_CTRL_ADDR_START = 0x0019_2000
+    REDMULE_CTRL_SIZE       = 0x0000_0100
+    CTRL_EU_ADDR_START      = 0x001A_0000
+    CTRL_EU_SIZE            = 0x0000_1000
+    # Cluster event unit: the direct links of the cluster cores, then the
+    # view of the other masters
+    CLUSTER_EU_DIRECT_START = 0x001A_1000
+    CLUSTER_EU_DIRECT_SIZE  = 0x0000_1000
+    CLUSTER_EU_ADDR_START   = 0x001A_2000
+    CLUSTER_EU_SIZE         = 0x0000_1000
+    COLL_CTRL_ADDR_START    = 0x001A_3000
+    COLL_CTRL_SIZE          = 0x0000_0100
+    FSYNC_CTRL_ADDR_START   = 0x001A_4000
+    FSYNC_CTRL_SIZE         = 0x0000_0100
+    SPATZ_BOOTROM_ADDR      = 0x001C_0000
+    SPATZ_BOOTROM_SIZE      = 0x100
+    # Words of the ROM image (spatz_bootrom.sv RomSize)
+    SPATZ_BOOTROM_WORDS     = 4
+    # The control units share one port of the OBI crossbar (ctrl_demux), on
+    # three ranges, one per group of units; the holes between the units of a
+    # range answer with an error
+    CTRL_RANGES             = [
+        (IDMA_CTRL_ADDR_START, HCI_CTRL_ADDR_START + HCI_CTRL_SIZE),
+        (CLUSTER_CTRL_ADDR_START, REDMULE_CTRL_ADDR_START + REDMULE_CTRL_SIZE),
+        (COLL_CTRL_ADDR_START, FSYNC_CTRL_ADDR_START + FSYNC_CTRL_SIZE),
+    ]
+
+    # Mesh windows, offsets in the window of a tile
+    MESH_BASE               = 0x2000_0000
+    TILE_WINDOW_SIZE        = 0x0020_0000
+    MAILBOX_OFFSET          = 0x0011_0000
+    MAILBOX_SIZE            = 0x0000_0100
+    COLL_PAGE_OFFSET        = 0x0011_1000
+    COLL_PAGE_SIZE          = 0x0000_1000
+    # A collective write to the page of a tile lands in the top of its L1
+    COLL_L1_OFFSET          = L1_SIZE - COLL_PAGE_SIZE
+
+    # L2, up to the end of the address space. The NoC sends each row of the
+    # mesh an equal slice of it, from the first row (the floogen L2 array).
+    # It holds the stdout address, which the testbench L2 takes as any other
+    # write.
+    L2_ADDR_START           = 0x8000_0000
+    L2_SIZE                 = 0x8000_0000
     L2_MAX_SIZE             = L2_SIZE
     L2_ADDR_END             = L2_ADDR_START + L2_SIZE - 1
-    # Fixed, as in the RTL and SDK
+    # Fixed, as in the SDK: the end of test and the stdout of the testbench,
+    # in the L2
     TEST_END_ADDR_START     = 0xCCFF_0000
     TEST_END_SIZE           = 0x400
     STDOUT_ADDR             = 0xFFFF_0004
 
     # Boot address of the tile (magia.sv boot_addr_i, the start of the code in
     # L2 for the SDK), which is also the reset value of mtvec (mtvec_addr_i)
-    BOOT_ADDR               = 0xCC00_0000
+    BOOT_ADDR               = 0x8C00_0000
+    # Reset value of the boot address of the cluster cores (CLUSTER_BINARY)
+    CLUSTER_BOOT_ADDR       = 0x8C00_0080
+
+    # HCI arbiters (magia_hci_interconnect NumArb): the wide-vs-narrow one,
+    # then the nodes of the wide tree of the N_HWPE (1) + N_DMA (4) ports
+    HCI_NB_ARBITERS     = 1 + 4
 
     # From magia_pkg.sv
     N_MEM_BANKS         = 32        # Number of TCDM banks
@@ -95,17 +125,15 @@ class MagiaArch:
     # like an address over the tile fields of the L1 addresses
     COLLECTIVE_OP_BITS      = 4
     COLLECTIVE_USER_WIDTH   = (32 + COLLECTIVE_OP_BITS + 7) // 8    # in bytes
-    COLLECTIVE_MASK_OFFSET  = 20        # tile X field of the L1 addresses
+    COLLECTIVE_MASK_OFFSET  = 21        # tile X field of the window addresses
     TILE_CLK_FREQ       = 200 * (10 ** 6)
 
     # Snitch_Spatz
     SPATZ_ENABLE               = True
-    SPATZ_BOOTROM_ADDR         = 0x1000_0000
     # Cacheable code region of Spatz (SPATZ_SNITCH_PMA_CFG of magia_tile_pkg:
     # INSTRRAM_ADDR_START, INSTRRAM_PMA_MASK 0xFFFF_8000)
-    SPATZ_CODE_BASE            = 0xCC00_0000
+    SPATZ_CODE_BASE            = 0x8C00_0000
     SPATZ_CODE_SIZE            = 0x0000_8000
-    SPATZ_BOOTROM_SIZE         = 0x100
     # Spatz boot ROM image, given at run time (--attr magia_v4/spatz_romfile):
     # the SDK builds it (bin/bootrom/spatz_init.bin)
     SPATZ_ROMFILE              = ''
