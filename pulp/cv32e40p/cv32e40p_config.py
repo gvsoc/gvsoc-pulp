@@ -10,10 +10,23 @@ from cpu.iss_v2.riscv_config import RiscvConfig
 
 class Cv32e40pConfig(RiscvConfig):
     """CV32E40P configuration, named after the RTL top-level parameters
-    (cv32e40p_top.sv). The F extension is taken from the ISA string."""
+    (cv32e40p_top.sv). The F and A extensions are taken from the ISA string.
+
+    The same model is the CV32E40PX (cv32e40px_top.sv) with COREV_X_IF = 0:
+    the pipeline is the same, the PX adds the A extension and the FPU
+    latencies."""
 
     isa: str = cfg_field(default='rv32imc', dump=True, desc=(
-        "ISA string of the core, rv32imc or rv32imfc (RTL FPU parameter)"
+        "ISA string of the core: rv32imc, with f for the RTL FPU parameter and a "
+        "for the CV32E40PX A_EXTENSION parameter (rv32imafc)"
+    ))
+    fpu_addmul_lat: int = cfg_field(default=0, dump=True, desc=(
+        "Pipeline registers of the FP32 add and multiply units (RTL FPU_ADDMUL_LAT "
+        "parameter of the CV32E40PX; 0 on the CV32E40P)"
+    ))
+    fpu_others_lat: int = cfg_field(default=0, dump=True, desc=(
+        "Pipeline registers of the FP comparison and conversion units (RTL "
+        "FPU_OTHERS_LAT parameter of the CV32E40PX; 0 on the CV32E40P)"
     ))
     zfinx: bool = cfg_field(default=False, dump=True, desc=(
         "True if the FP instructions use the integer register file (RTL ZFINX parameter)"
