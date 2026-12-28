@@ -62,6 +62,8 @@ from pulp.chips.magia_v4.arch import *
 from pulp.chips.magia_common.icache import MagiaIcache
 from pulp.chips.magia_common.ctrl_core.core import CV32CtrlCore
 from pulp.chips.magia_common.pulp_core.core import CV32PulpCore
+from pulp.chips.magia_common.core_data_demux.core_data_demux import CoreDataDemux
+from pulp.chips.magia_common.obi_atop_resolver.obi_atop_resolver import ObiAtopResolver
 from pulp.chips.magia_common.fractal_sync_mm_ctrl.fractal_sync_mm_ctrl import (FSync_mm_ctrl,
     fsync_widths)
 from pulp.chips.magia_common.idma_mm_ctrl.idma_mm_ctrl import iDMA_mm_ctrl
@@ -177,8 +179,11 @@ class MagiaV4Tile(gvsoc.systree.Component):
         #
 
         # Control core
+        # Control core: CV32E40PX with A_EXTENSION = MAGIA_ATOMICS (magia_isle)
         core_cv32 = CV32CtrlCore(self, f'tile-{tid}-cv32-core', core_id=tid,
-            mtvec_addr=MagiaArch.BOOT_ADDR)
+            mtvec_addr=MagiaArch.BOOT_ADDR, a_extension=MagiaDSE.ATOMICS,
+            fpu_addmul_lat=MagiaDSE.FPU_ADDMUL_LAT, fpu_others_lat=MagiaDSE.FPU_OTHERS_LAT,
+            xf16alt=MagiaDSE.XF16ALT)
 
         # Instruction cache of the control core (magia_tile_icache_wrap with
         # the magia_tile_pkg i$ parameters): fully associative 32 x 128-bit
@@ -224,7 +229,9 @@ class MagiaV4Tile(gvsoc.systree.Component):
         pulp_cores:List[CV32PulpCore] = []
         for pulp_id in range(0, nb_cluster_cores):
             pulp_cores.append(CV32PulpCore(self, f'tile-{tid}-pulp-cv32-core-{pulp_id}',
-                core_id=tree.instance_count*2 + tid*nb_cluster_cores + pulp_id))
+                core_id=tree.instance_count*2 + tid*nb_cluster_cores + pulp_id,
+                fpu_addmul_lat=MagiaDSE.FPU_ADDMUL_LAT, fpu_others_lat=MagiaDSE.FPU_OTHERS_LAT,
+                xf16alt=MagiaDSE.XF16ALT))
 
         # Instruction cache of the cluster (MagiaClusterDefaultCfg): per core
         # a fully associative L0 of 512 B, a shared L1 of 4 KiB with 4 ways,
@@ -273,7 +280,8 @@ class MagiaV4Tile(gvsoc.systree.Component):
             max_pending_bursts_per_input=MagiaDSE.TILE_AXI_XBAR_MAX_BURSTS))
         obi_xbar = Router(self, f'tile-{tid}-obi-xbar', config=RouterConfig(
             kind=KIND_BEAT, width=MagiaArch.BYTES_PER_WORD, combinational=True,
-            max_pending_bursts_per_input=MagiaDSE.TILE_OBI_XBAR_MAX_BURSTS))
+            max_pending_bursts_per_input=MagiaDSE.TILE_OBI_XBAR_MAX_BURSTS,
+            shared_rw_channel=True))
         narrow = IoV2Beat(MagiaArch.BYTES_PER_WORD)
 
         # The two iDMA channels share the wide channel of the NoC (see
@@ -383,14 +391,25 @@ class MagiaV4Tile(gvsoc.systree.Component):
         # Control core data: L1, reserved area and stack straight to its TCDM
         # port, its event unit on the direct link (no cut), the rest to the
         # OBI x-bar (RTL core_data_demux)
+        # The ordering rules of core_data_demux are in front of the address
+        # decoder: atomics, and the TCDM access after one, go to the x-bar,
+        # where the AMO resolver is; the event unit accesses serialize.
+        core_cv32_order = CoreDataDemux(self, f'tile-{tid}-core-data-demux',
+            tcdm=self.tcdm_ranges(tid),
+            serial=(MagiaArch.CTRL_EU_ADDR_START, MagiaArch.CTRL_EU_SIZE))
         core_cv32_demux = Router(self, f'tile-{tid}-core-demux', config=RouterConfig(
             kind=KIND_UNTIMED))
-        core_cv32.o_DATA(core_cv32_demux.i_INPUT())
+        core_cv32_obi = Router(self, f'tile-{tid}-core-obi-join', config=RouterConfig(
+            kind=KIND_UNTIMED))
+        core_cv32.o_DATA(core_cv32_order.i_INPUT())
+        core_cv32_order.o_DEMUX(core_cv32_demux.i_INPUT())
+        core_cv32_order.o_OBI(core_cv32_obi.i_INPUT(1))
         self.map_l1(core_cv32_demux, l1_tcdm.i_INPUT(l1_tcdm.narrow_ctrl()), tid, 'core-l1')
         core_cv32_demux.o_MAP(event_unit.i_DEMUX_INPUT(0), RouterMapping(
             base=MagiaArch.CTRL_EU_ADDR_START, size=MagiaArch.CTRL_EU_SIZE, remove_base=True),
             name='event-unit-direct')
-        core_cv32_demux.o_MAP_DEFAULT(obi_xbar.i_INPUT(OBI_IN_CV32_DATA), name='obi')
+        core_cv32_demux.o_MAP_DEFAULT(core_cv32_obi.i_INPUT(0), name='obi')
+        core_cv32_obi.o_MAP_DEFAULT(obi_xbar.i_INPUT(OBI_IN_CV32_DATA), name='obi')
 
         # Control core -> icache -> AXI x-bar
         core_cv32.o_FETCH(cv32_i_cache.i_INPUT(0))
@@ -419,9 +438,14 @@ class MagiaV4Tile(gvsoc.systree.Component):
         # TCDM port, the cluster event unit on its direct link, the rest to
         # the OBI x-bar), started by tile_ctrl, woken by their event unit
         for pulp_id in range(0, nb_cluster_cores):
+            # No atomics on the cluster cores: only the event unit accesses
+            # serialize
+            order = CoreDataDemux(self, f'tile-{tid}-pulp-data-demux-{pulp_id}', tcdm=[],
+                serial=(MagiaArch.CLUSTER_EU_DIRECT_START, MagiaArch.CLUSTER_EU_DIRECT_SIZE))
             demux = Router(self, f'tile-{tid}-pulp-demux-{pulp_id}', config=RouterConfig(
                 kind=KIND_UNTIMED))
-            pulp_cores[pulp_id].o_DATA(demux.i_INPUT())
+            pulp_cores[pulp_id].o_DATA(order.i_INPUT())
+            order.o_DEMUX(demux.i_INPUT())
             self.map_l1(demux, l1_tcdm.i_INPUT(l1_tcdm.narrow_cluster(pulp_id)), tid,
                 f'pulp-{pulp_id}-l1')
             demux.o_MAP(cluster_event_unit.i_DEMUX_INPUT(pulp_id), RouterMapping(
@@ -441,19 +465,23 @@ class MagiaV4Tile(gvsoc.systree.Component):
 
         # Obi xbar -> L1: the L1 of the tile, the reserved area and the stack,
         # to TCDM port 0
-        self.map_l1(obi_xbar, l1_tcdm.i_INPUT(MagiaTileTcdm.NARROW_OBI), tid, 'obi-mgr-l1',
-            cut=True)
+        # behind the AMO resolver (RegisterAmo)
+        resolver = ObiAtopResolver(self, f'tile-{tid}-obi-atop-resolver',
+            register_amo=MagiaDSE.REGISTER_AMO)
+        resolver.o_OUTPUT(l1_tcdm.i_INPUT(MagiaTileTcdm.NARROW_OBI))
+        self.map_l1(obi_xbar, resolver.i_INPUT(), tid, 'obi-mgr-l1', cut=True,
+            port_limit=True)
 
         # Obi xbar -> event unit of the control core (the view of the other
         # masters)
         obi_xbar.o_MAP(self.cut('obi-mgr-cut-event-unit', event_unit.i_INPUT(), narrow), RouterMapping(
-            base=MagiaArch.CTRL_EU_ADDR_START, size=MagiaArch.CTRL_EU_SIZE, remove_base=True),
-            name='event-unit')
+            base=MagiaArch.CTRL_EU_ADDR_START, size=MagiaArch.CTRL_EU_SIZE, remove_base=True,
+            **self.obi_port_limit()), name='event-unit')
 
         # Obi xbar -> cluster event unit (the view of the other masters)
         obi_xbar.o_MAP(self.cut('obi-mgr-cut-cluster-event-unit', cluster_event_unit.i_INPUT(), narrow),
             RouterMapping(base=MagiaArch.CLUSTER_EU_ADDR_START, size=MagiaArch.CLUSTER_EU_SIZE,
-            remove_base=True), name='cluster-event-unit')
+            remove_base=True, **self.obi_port_limit()), name='cluster-event-unit')
 
         # Obi xbar -> the three ranges of the control units, to the control
         # demux. The RTL has one x-bar port and one cut for the three; here
@@ -463,7 +491,7 @@ class MagiaV4Tile(gvsoc.systree.Component):
         for i, (start, end) in enumerate(MagiaArch.CTRL_RANGES):
             obi_xbar.o_MAP(self.reg_cut(f'obi-mgr-cut-ctrl-{i}', ctrl_demux.i_INPUT(i),
                 resp_latency=1), RouterMapping(base=start, size=end - start,
-                remove_base=False), name=f'ctrl-{i}')
+                remove_base=False, **self.obi_port_limit()), name=f'ctrl-{i}')
         ctrl_demux.add_mapping('error', is_error=True)
         ctrl_demux.o_MAP(redmule.i_INPUT_V2(), RouterMapping(
             base=MagiaArch.REDMULE_CTRL_ADDR_START, size=MagiaArch.REDMULE_CTRL_SIZE,
@@ -506,13 +534,14 @@ class MagiaV4Tile(gvsoc.systree.Component):
         # Obi xbar -> kill module
         obi_xbar.o_MAP(self.cut(f'obi-mgr-cut-kill', self.__i_KILLER_OUTPUT(), narrow), RouterMapping(
             base=MagiaArch.TEST_END_ADDR_START,
-            size=MagiaArch.TEST_END_SIZE, remove_base=False),
+            size=MagiaArch.TEST_END_SIZE, remove_base=False, **self.obi_port_limit()),
             name="Kill-sim-mem")
 
         # Everything that is not local goes to the tile xbar: remote tiles' L1
         # and the off-tile L2
-        obi_xbar.o_MAP_DEFAULT(self.cut('obi-mgr-cut-l2', self.cut('axi-slv-cut-core-data',
-            tile_xbar.i_INPUT(AXI_IN_OBI), narrow), narrow), name="obi2axi-off-tile")
+        obi_xbar.o_MAP(self.cut('obi-mgr-cut-l2', self.cut('axi-slv-cut-core-data',
+            tile_xbar.i_INPUT(AXI_IN_OBI), narrow), narrow), RouterMapping(size=0,
+            **self.obi_port_limit()), name="obi2axi-off-tile")
 
         # Same on the AXI side: everything but the local L1 and the Spatz
         # boot ROM leaves the tile on the narrow NoC channel
@@ -575,7 +604,7 @@ class MagiaV4Tile(gvsoc.systree.Component):
         gdbserver.gdbserver.Gdbserver(self, 'gdbserver')
 
     def map_l1(self, router: Router, itf: gvsoc.systree.SlaveItf, tid: int, name: str,
-            cut: bool=False):
+            cut: bool=False, port_limit: bool=False):
         """Maps the two TCDM ranges of tile ``tid`` of ``router`` to the TCDM
         port ``itf`` (tcdm_rules of the RTL): the local alias of the whole
         TCDM (the L1, then the stack), and the L1 in the mesh window of the
@@ -584,7 +613,9 @@ class MagiaV4Tile(gvsoc.systree.Component):
 
         A router output binds one slave, so the two ranges join on a router
         in front of ``itf``. With ``cut``, each range has a cut of its own,
-        for a port of the OBI x-bar."""
+        for a port of the OBI x-bar. With ``port_limit``, each range takes the
+        limit of a master port of the OBI x-bar (obi_port_limit)."""
+        limit = self.obi_port_limit() if port_limit else {}
         join = Router(self, f'{self.tid_name}-{name}-join', config=RouterConfig(
             kind=KIND_UNTIMED))
         join.o_MAP_DEFAULT(itf, name='l1')
@@ -596,10 +627,24 @@ class MagiaV4Tile(gvsoc.systree.Component):
             l1 = self.cut(f'{name}-cut', l1, narrow)
         router.o_MAP(local, RouterMapping(base=MagiaArch.L1_ALIAS_ADDR_START,
             size=MagiaArch.STACK_ADDR_END + 1 - MagiaArch.L1_ALIAS_ADDR_START,
-            remove_base=False), name=f'{name}-local')
+            remove_base=False, **limit), name=f'{name}-local')
         window = MagiaArch.MESH_BASE + tid * MagiaArch.TILE_WINDOW_SIZE
         router.o_MAP(l1, RouterMapping(base=window, size=MagiaArch.L1_SIZE,
-            remove_base=True), name=name)
+            remove_base=True, **limit), name=name)
+
+    def obi_port_limit(self) -> dict:
+        """Limit of a master port of the OBI x-bar: the obi_mux takes a new
+        request only while its response FIFO (NumMaxTrans deep, a registered
+        full flag) has room, i.e. the cycle after the response."""
+        return dict(max_pending_bursts=MagiaDSE.TILE_OBI_XBAR_MAX_TRANS, full_registered=True)
+
+    def tcdm_ranges(self, tid: int) -> list:
+        """The two TCDM ranges of tile ``tid`` (tcdm_rules of the RTL), as
+        map_l1 maps them."""
+        window = MagiaArch.MESH_BASE + tid * MagiaArch.TILE_WINDOW_SIZE
+        return [(MagiaArch.L1_ALIAS_ADDR_START,
+                 MagiaArch.STACK_ADDR_END + 1 - MagiaArch.L1_ALIAS_ADDR_START),
+                (window, MagiaArch.L1_SIZE)]
 
     def cut(self, name: str, itf: gvsoc.systree.SlaveItf, signature) -> gvsoc.systree.SlaveItf:
         """Register slice in front of ``itf``, for a cut of the RTL (axi_cut,

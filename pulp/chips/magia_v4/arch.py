@@ -239,7 +239,12 @@ class MagiaDSE:
     # transactions each). Per input, so one busy master cannot starve the
     # others.
     TILE_AXI_XBAR_MAX_BURSTS    = 4
-    TILE_OBI_XBAR_MAX_BURSTS    = 4
+    # obi_xbar NumMaxTrans (magia_tile_pkg N_MAX_TRAN) is 1, but the obi_demux
+    # counter of each input only stops at 2 transactions in flight (its
+    # 1-bit counter overflows), reads and writes together
+    TILE_OBI_XBAR_MAX_BURSTS    = 2
+    # obi_xbar NumMaxTrans on a master port: the response FIFO of its obi_mux
+    TILE_OBI_XBAR_MAX_TRANS     = 1
     # The wide x-bar only joins the two iDMA channels onto the NoC wide
     # channel: in the RTL this is axi_rw_join, combinational and with no limit
     # of its own, so the bound is the iDMA one (iDMA_NumAxInFlight)
@@ -255,5 +260,16 @@ class MagiaDSE:
     REDMULE_H                   = 8
     REDMULE_W                   = 8
     REDMULE_PIPE                = 1
+    # CV32E40PX of the control and cluster cores: FPU pipeline registers
+    # (FPU_ADDMUL_LAT, FPU_OTHERS_LAT) and RV32A on the control core (Makefile
+    # atomics, MAGIA_ATOMICS)
+    FPU_ADDMUL_LAT              = 1
+    FPU_OTHERS_LAT              = 1
+    # Xf16alt off (cv32e40px_pkg.sv, C_XF16ALT)
+    XF16ALT                     = False
+    ATOMICS                     = True
+    # obi_atop_resolver of the L1 port of the OBI x-bar (magia_tile_pkg RegisterAmo)
+    REGISTER_AMO                = True
+
     # RedMulE MisalignedAccess: the HCI port is one bank wider
     REDMULE_MISALIGNED_ACCESS   = True
