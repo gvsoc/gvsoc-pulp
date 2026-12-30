@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include "input_fmt.hpp"
+#include "mxcore_regs.hpp"
 #include "mxdotp.hpp"
 #include "quantizer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -16,15 +19,19 @@
 #include <vp/itf/wire.hpp>
 #include <vp/register.hpp>
 
+/************************************************************
+ *             TCDM Requests and Stream Buffers             *
+ ************************************************************/
+
 namespace mxcore {
 
-//GVSoC memory request extended for MXCore TCDM accesses
+// GVSoC memory request extended for MXCore TCDM accesses.
 class TcdmRequest : public vp::IoReq {
   public:
     using Withdraw = bool (*)(void *, vp::IoReq *, bool after_clock_edge);
 
     TcdmRequest();
-    
+
     // Support byte addressing for unaligned accesses, e.g. small scale blocks.
     void prepare(bool byte_addressed);
     bool is_byte_addressed() const { return byte_addressed; }
@@ -53,12 +60,18 @@ class BBuffer {
     void clear();
 
     bool input_ready(bool input_valid) const;
-    bool valid() const;
-    const Row &peek() const;
-    bool empty() const;
 
-    // Check if the last input beat is completely consumed.
-    // Return true when the HCI FIFO can remove the input beat.
+    bool valid() const {
+        return this->full[this->read_row];
+    }
+
+    const Row &peek() const;
+
+    bool empty() const {
+        return !this->full[0] && !this->full[1] && !this->write_word && !this->write_slice;
+    }
+
+    // Update the buffer and return true when the HCI FIFO can remove the current beat.
     bool clock(const uint8_t *beat, bool consume_row);
 
   private:
@@ -115,11 +128,14 @@ struct HciFifo {
 
     std::deque<unsigned> requests;
     std::deque<unsigned> responses;
-    int held_response = -1; // hold the slot index of a response that cannot be consumed yet
+    int held_response = -1; // Response slot held when the response FIFO is full
     int64_t request_popped_at = -1; // Cycle of the last request pop
 
     void clear();
-    bool empty() const;
+
+    bool empty() const {
+        return requests.empty() && responses.empty() && held_response < 0;
+    }
 
     bool request_push_ready(int64_t cycle) const;
     void push_request(unsigned slot, int64_t cycle);
@@ -128,7 +144,17 @@ struct HciFifo {
     // Check whether a new request can be issued without overflowing the response FIFO.
     bool can_issue(bool response_valid, bool consumer_ready) const;
 
-    // Update the response FIFO and return the consumed slot ID, or -1 if none.
+    // Update the response FIFO using its state before the clock edge.
+    //
+    // FIFO state    Push allowed    Pop allowed
+    // EMPTY             Yes             No
+    // MIDDLE            Yes             Yes
+    // FULL              No              Yes
+    //
+    // If the FIFO is full, the response is held until a later cycle,
+    // even if a pop occurs on the current edge.
+    //
+    // Return the slot ID popped from the response FIFO, or -1 if no pop occurs.
     int clock_response(int arrival, bool consumer_ready);
 };
 
@@ -146,13 +172,25 @@ struct FlexibleStream {
 
     // TCDM read request generation
     void configure(unsigned window, unsigned bandwidth);
-    void add(uint32_t address, uint32_t length);
+
+    void add(uint32_t address, uint32_t length) {
+        if (length) {
+            segments.emplace_back(address, length);
+        }
+    }
+
     uint32_t beats(unsigned bandwidth) const;
     uint32_t next(unsigned bandwidth);
 
     // Byte buffer access
-    bool ready(unsigned bandwidth) const;
-    bool valid(unsigned length) const;
+    bool ready(unsigned bandwidth) const {
+        return bytes.size() + bandwidth <= capacity;
+    }
+
+    bool valid(unsigned length) const {
+        return bytes.size() >= length;
+    }
+
     std::vector<uint8_t> peek(unsigned length) const;
     void push(const uint8_t *data, unsigned length);
     void pop(unsigned length);
@@ -160,11 +198,13 @@ struct FlexibleStream {
 
 } // namespace mxcore
 
-typedef uint8_t fp8e4m3;
-typedef uint8_t fp8e5m2;
+/************************************************************
+ *                MXCore Types and Constants                *
+ ************************************************************/
+
 using Bytes = std::vector<uint8_t>;
 using FifoLanes = std::vector<std::deque<Bytes>>;
-using mxcore::FpStatus;
+using mxcore::NB_IO_REGS;
 using mxcore::InputFormat;
 using mxcore::OutputFormat;
 using mxcore::MXDotp;
@@ -200,9 +240,12 @@ static constexpr unsigned NB_OUTPUT_STREAMS = 2;
 static constexpr unsigned NB_TCDM_CHANNELS = 6;
 static constexpr unsigned STREAM_FIFO_DEPTH = 2;
 static_assert(STREAM_FIFO_DEPTH == mxcore::HciFifo::Depth, "RTL HCI FIFO depth");
-static constexpr unsigned NB_IO_REGS = 16;
 static constexpr unsigned MAX_CORES = 16;
 static constexpr unsigned NB_EVENTS = 2;
+
+/************************************************************
+ *                     MXCore Component                     *
+ ************************************************************/
 
 // GVSoC model of MXCore for matrix multiplication and standalone quantization.
 class MXCore : public vp::Component {
@@ -212,11 +255,18 @@ class MXCore : public vp::Component {
     void reset(bool active) override;
 
   private:
-    // Model the startup delay between job submission and the first memory requests.
-    enum class StartupPhase { 
-        NONE, 
-        COMMITTED, 
-        ADDRESS_FIFO 
+    // Earliest startup from idle without stalls or clears.
+    //
+    // Edge   Phase after edge   Event
+    // T      COMMITTED          TRIGGER commits the context.
+    // T + 1  ADDRESS_FIFO       launch_job() asserts busy and enters PRELOAD.
+    // T + 2  NONE               The address FIFO startup delay ends.
+    // T + 3  NONE               The first read enters the HCI request FIFO.
+    // T + 4  NONE               The read becomes eligible for arbitration.
+    enum class StartupPhase {
+        NONE,         // No startup delay pending, even if the engine is busy.
+        COMMITTED,    // Waiting for the engine to launch the job.
+        ADDRESS_FIFO  // Waiting for the address FIFO to capture the first address.
     };
 
     // Keep each job's output configuration and writeback progress so that
@@ -233,8 +283,8 @@ class MXCore : public vp::Component {
     };
 
     // Track the number of rows converted by standalone quantization.
-    struct StandaloneFrame { 
-        uint64_t id, rows, converted = 0; 
+    struct StandaloneFrame {
+        uint64_t id, rows, converted = 0;
     };
 
     // Store the request, data and timing information for one TCDM transaction.
@@ -250,6 +300,10 @@ class MXCore : public vp::Component {
         int64_t              available_at;
         bool                 response_traced = false;
     };
+
+    /************************************************************
+     *             Peripheral Input and Job Control             *
+     ************************************************************/
 
     // Handle CPU accesses to the MXCore control and configuration registers.
     static vp::IoReqStatus req(vp::Block *__this, vp::IoReq *req, int core);
@@ -273,12 +327,21 @@ class MXCore : public vp::Component {
     // Update job status registers and switch the running context.
     void    clock_job_registers();
     // Return the configuration registers of the running job.
-    std::array<uint32_t, NB_IO_REGS> &reg_file();
+    const mxcore::ConfigBank &reg_file() const {
+        return this->config_banks[this->running_context];
+    }
 
     // Allow computation to overlap with the previous job's writeback
     // when both jobs have compatible output configurations.
     void try_start_job();
     bool output_compatible() const;
+
+    // Check the same job registers at startup and during overlapping writeback.
+    bool needs_repacking(const mxcore::ConfigBank &regs, mxcore::GemmSize size,
+                         const mxcore::CtrlEngine &ctrl, unsigned out_bits) const;
+
+    // Configure A, B and their scales and return the number of K chunks per row.
+    unsigned configure_gemm_inputs(const mxcore::CtrlEngine &ctrl, const mxcore::TileCounts &tiles);
     // Load the job configuration and initialize the datapath.
     void start_next_job(bool overlap = false);
     // Discard leftover input responses from the previous job
@@ -306,21 +369,37 @@ class MXCore : public vp::Component {
     void        clear_engine(bool reset_controller = true);
     void        clear_events();
 
+    /************************************************************
+     *          Address Generation and TCDM Transfers           *
+     ************************************************************/
+
     // Calculate the number of TCDM transfers and generate memory addresses for each stream.
     void     init_mxcore_meta_data();
+    void     init_gemm_streams();
     void     init_flexible_meta_data();
     uint32_t get_routine_access_block_number();
     uint32_t get_storing_access_block_number();
     uint32_t next_addr(unsigned stream);
-    uint32_t calculate_tile_base_address(uint32_t base, uint32_t tile_bytes, unsigned tiles_per_row,
-                                         unsigned i, unsigned j) const;
-    uint32_t inc_addr(uint32_t addr, uint32_t stride) const;
+
+    static constexpr uint32_t calculate_tile_base_address(uint32_t base, uint32_t tile_bytes,
+                                                          unsigned tiles_per_row, unsigned i, unsigned j) {
+        return base + (uint64_t(i) * tiles_per_row + j) * tile_bytes;
+    }
+
+    static constexpr uint32_t inc_addr(uint32_t addr, uint32_t stride) {
+        return addr + stride;
+    }
+
     // Transfer data between TCDM request buffers and input/output FIFOs.
     unsigned process_iter_instruction(uint8_t *buf, unsigned instr);
     bool     stream_done(unsigned stream) const;
 
     // Map seven streams to six HCI channels. Z and SZ share one channel.
-    static unsigned hci_channel(unsigned stream);
+    static constexpr unsigned hci_channel(unsigned stream) {
+        return stream == STREAM_C  ? 5
+             : stream == STREAM_SZ ? STREAM_Z
+                                   : stream;
+    }
 
     // Manage TCDM request slots.
     void            init_req_slot(unsigned slot_id);
@@ -337,20 +416,22 @@ class MXCore : public vp::Component {
     // Select one request from the six channels for the shared TCDM port.
     int             arbitrate_request();
 
-
     // issue_request()
     //     ├── Record issued_at
     //     ├── Increment fsm_counter
     //     └── send_request()
-    //             ├── Granted ──► accept_request()
-    //             └── Denied  ──► Wait for retry
+    //             ├── DONE ─────► accept_request()
+    //             │                  └── handle_response(slot_id, now + 1)
+    //             ├── GRANTED ──► accept_request()
+    //             │                  └── Wait for tcdm_response()
+    //             └── DENIED ───► Wait for tcdm_retry()
+    //                                  └── send_request()
     // Retry
     //     tcdm_retry()
     //         └── send_request()
     void            issue_request(unsigned slot_id);
     void            send_request(unsigned slot_id);
     void            accept_request(unsigned slot_id);
-
 
     // Record incoming TCDM responses and check their availability.
     void handle_response(unsigned slot_id, int64_t response_cycle);
@@ -363,16 +444,30 @@ class MXCore : public vp::Component {
     // Update the HCI response FIFOs and release consumed request slots.
     void process_responses();
 
+    /************************************************************
+     *         Input Buffers, Computation and Writeback         *
+     ************************************************************/
+
     // Buffer A, B, ScaleA and ScaleB for the dot-product engine.
     void             init_input_buffers();
     FifoLanes       &get_input_buffer(unsigned stream);
     const FifoLanes &get_input_buffer(unsigned stream) const;
     bool             input_can_push(unsigned stream) const;
     bool             input_valid(unsigned stream) const;
+
+    // Read the operands required for the next dot product.
     Bytes            input_peek(unsigned stream) const;
+
+    // Release input data after its last use.
+    // A advances on every accepted input.
+    // B is reused across REUSE rows of A.
+    // SA and SB are retained across all vectors in the same scale block.
     void             input_pop(unsigned stream);
-    // Number of scales required per input vector. (for vs > block size)
-    unsigned         scale_groups_per_vector() const;
+
+    // Number of scale blocks covered by one input vector.
+    unsigned scale_groups_per_vector() const {
+        return std::max(1u, vs / input_block_bytes);
+    }
 
     // Preload C as the initial FP32 partial sums for GEMM.
     bool preload_can_push() const;
@@ -391,22 +486,41 @@ class MXCore : public vp::Component {
     bool standalone_can_push() const;
     void process_standalone(bool clearing = false);
 
-    // Convert FP32 results to the selected output format and generate
-    // output scales when required.
+    // Queue a result row and any MX scales for the owning output job.
     void        push_result_row(const std::vector<uint32_t> &row, uint64_t owner = 0);
     static void append32(Bytes &bytes, uint32_t value);
 
     // Buffer Z and ScaleZ and pack them into TCDM beats for writeback.
-    void                     init_output_buffers();
-    std::deque<Bytes>       &get_output_buffer(unsigned output);
-    const std::deque<Bytes> &get_output_buffer(unsigned output) const;
-    bool                     result_ready() const;
-    bool                     output_can_push(unsigned output) const;
-    void                     output_push(unsigned output, Bytes row);
-    bool                     output_valid(unsigned output, bool final) const;
-    unsigned                 output_peek(unsigned output, uint8_t *data) const;
-    void                     output_pop(unsigned output);
-    
+    void init_output_buffers();
+
+    std::deque<Bytes> &get_output_buffer(unsigned output) {
+        return output == 0 ? this->result_buffer : this->result_scale_buffer;
+    }
+
+    const std::deque<Bytes> &get_output_buffer(unsigned output) const {
+        return output == 0 ? this->result_buffer : this->result_scale_buffer;
+    }
+
+    bool     result_ready() const;
+    bool     output_can_push(unsigned output) const;
+    void     output_push(unsigned output, Bytes row);
+    bool     output_valid(unsigned output, bool final) const;
+    unsigned output_peek(unsigned output, uint8_t *data) const;
+    void     output_pop(unsigned output);
+
+    /************************************************************
+     *                Matrix Computation Helpers                *
+     ************************************************************/
+
+    // Broadcast A and its scale to all PEs. Each PE uses its own B column and scale.
+    static uint8_t matmul(uint32_t *z, const uint32_t *d, const uint8_t *a, const uint8_t *b,
+                          const uint8_t *scale_a, const uint8_t *scale_b, unsigned vs, unsigned npe,
+                          unsigned reuse, InputFormat format, const MXDotp &dotp);
+
+    /************************************************************
+     *          Interfaces, Tracing and Control State           *
+     ************************************************************/
+
     // Trace pipeline activity, TCDM responses and handshake signals in the waveform.
     void        trace_compute_state();
     void        trace_responses();
@@ -450,7 +564,13 @@ class MXCore : public vp::Component {
     unsigned pending_contexts = 0, pending_contexts_before_edge = 0;
     std::array<unsigned, 2> context_cores{}; // CPU core associated with each configuration bank
     bool compute_acknowledged = false;
-    int64_t deferred_ack_at = -1, next_dispatch_at = 0;
+
+    // If computation finishes while an older job is still writing back,
+    // defer the acknowledgement until the cycle after its writeback completes.
+    int64_t deferred_ack_at = -1;
+
+    // Earliest cycle at which the next job can start.
+    int64_t next_dispatch_at = 0;
     uint64_t next_output_id = 1, compute_output_id = 0;
 
     // Track computation and writeback of overlapping jobs
@@ -460,15 +580,19 @@ class MXCore : public vp::Component {
     bool compute_done_seen = false;
     bool data_drained = false, scale_drained = false;
 
-    // Soft clear stops memory transfers while preserving the HWPE FSM state.
+    // Soft clear stops new memory transfers while preserving the HWPE FSM state.
     bool streamers_cleared = true;
-    uint32_t compute_tile = 0; 
-    std::array<uint32_t, 3> compute_config_before_edge{}; // CTRL, tile counts, ITER_COUNT.
+    uint32_t compute_tile = 0;
+    struct {
+        uint32_t ctrl_engine;
+        uint32_t tile_counts;
+        uint32_t iter_count;
+    } compute_config_before_edge{};
 
     // Job control registers and update timing
     uint8_t  job_id_counter = 0;
-    int      job_state = 0; // 0: available； -1: fully reserved; -2: acquired, but not committed.
-    uint8_t  running_job_id = 0; 
+    int      job_state = 0; //  -2 when acquired but not yet committed, 0 otherwise.
+    uint8_t  running_job_id = 0;
     uint8_t  finished_count = 0;
     uint32_t context_status = 0;
     int64_t  running_job_update_at = -1;
@@ -485,6 +609,10 @@ class MXCore : public vp::Component {
     unsigned offloading_core = 0;
     bool     event_pending = false;
     uint8_t  sw_evt = 0;
+
+    /************************************************************
+     *              Hardware and Job Configuration              *
+     ************************************************************/
 
     // Hardware parameters
     unsigned tcdm_bank_width;
@@ -504,7 +632,7 @@ class MXCore : public vp::Component {
     MXDotp   dotp;
 
     // Double-buffered job configuration registers
-    std::array<std::array<uint32_t, NB_IO_REGS>, 2> config_banks{};
+    std::array<mxcore::ConfigBank, 2> config_banks{};
     unsigned pointer_context = 0, running_context = 0;
     bool slave_triggered = false, slave_working = false;
     int64_t source_enqueue_at = 0, sink_enqueue_at = 0;
@@ -551,17 +679,24 @@ class MXCore : public vp::Component {
     unsigned in_count = 0;   // Inputs accepted by the dot-product pipeline
     unsigned out_count = 0;  // Results written to the partial sum buffer
 
-    // Byte addresses used for TCDM request generation.
+    /************************************************************
+     *                Stream and Pipeline State                 *
+     ************************************************************/
+
+    // Input byte addresses for TCDM reads. Each OutputJob tracks its own write addresses.
     uint32_t                         iter_a_addr = 0;
     uint32_t                         iter_b_addr = 0;
     uint32_t                         iter_scale_a_addr = 0;
     uint32_t                         iter_scale_b_addr = 0;
-    uint32_t                         iter_z_addr = 0;
-    uint32_t                         iter_scale_z_addr = 0;
     uint32_t                         iter_preload_addr = 0;
-    // Planned and enqueued transfers for each stream.
+
+    // Planned number of TCDM beats for each stream.
     std::array<uint32_t, NB_STREAMS> stream_total{};
-    std::array<uint32_t, NB_STREAMS> stream_issued{}; // Beats enqueued; drives address progression.
+
+    // Input beats enqueued in the HCI request FIFOs.
+    // Z and SZ write requests are counted separately in OutputJob::issued.
+    std::array<uint32_t, NB_STREAMS> stream_issued{};
+
     // Input data sizes in bytes
     uint32_t                         a_row_tile_bytes = 0;
     uint32_t                         b_matrix_bytes = 0;
@@ -587,7 +722,7 @@ class MXCore : public vp::Component {
     std::array<unsigned, NB_INPUT_STREAMS> input_row{};
     std::array<unsigned, NB_INPUT_STREAMS> input_scale_repeat{};
     std::array<unsigned, NB_INPUT_STREAMS> input_block{};
-    std::array<bool, NB_INPUT_STREAMS>     input_push_ready{}; 
+    std::array<bool, NB_INPUT_STREAMS>     input_push_ready{};
     std::array<bool, NB_INPUT_STREAMS>     input_pop_pending{};
     bool                                   scale_b_short = false;
 
@@ -609,6 +744,9 @@ class MXCore : public vp::Component {
     std::vector<bool>                  dotp_result_valid;
 
     // Store REUSE rows of NPE FP32 partial sums for accumulation.
+    // Each K chunk updates all REUSE rows of the output tile.
+    // Intermediate results feed the next K chunk, while results from
+    // the last K chunk are marked as final and wait for writeback.
     std::vector<std::vector<uint32_t>> partial_sum_buffer;
     std::vector<bool>                  partial_sum_valid;
     std::vector<bool>                  partial_sum_final;
