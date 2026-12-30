@@ -39,6 +39,9 @@ public:
     template<typename T>
     inline bool store_float_perf(iss_insn_t *insn, iss_addr_t addr, int size, int reg);
 
+    // True while an access waits for its response
+    inline bool access_in_flight() { return this->nb_pending_accesses > 0; }
+
     // Shadows LsuV2::reset.
     void reset(bool active);
 

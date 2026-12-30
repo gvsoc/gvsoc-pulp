@@ -88,7 +88,8 @@ class Cv32e40pLsu(LsuV2):
     implements the cv.elw sleep of COREV_CLUSTER."""
 
     def __init__(self):
-        super().__init__(nb_outstanding=1, class_name='Cv32e40pLsu')
+        # Two requests in flight, answered in order (cv32e40p_load_store_unit.sv DEPTH 2)
+        super().__init__(nb_outstanding=2, class_name='Cv32e40pLsu')
 
     @override
     def gen(self, iss: RiscvCommon):
@@ -189,11 +190,18 @@ class Cv32e40pRegfileModule(IssModule):
     """Register file (Cv32e40pRegfile). x0 stays zero on the CORE-V
     post-increment write-backs, and the dispatch of each instruction goes
     through the pipeline timing, the debug decisions and the co-simulation
-    model.
+    model. The pipeline timing includes the FPU dispatcher (APU), with the
+    latencies of the FPU_ADDMUL_LAT and FPU_OTHERS_LAT parameters.
     """
+
+    def __init__(self, fpu_addmul_lat: int, fpu_others_lat: int):
+        self.fpu_addmul_lat = fpu_addmul_lat
+        self.fpu_others_lat = fpu_others_lat
 
     @override
     def gen(self, iss: RiscvCommon):
+        iss.isa.add_define('CONFIG_GVSOC_ISS_CV32E40P_FPU_ADDMUL_LAT', self.fpu_addmul_lat)
+        iss.isa.add_define('CONFIG_GVSOC_ISS_CV32E40P_FPU_OTHERS_LAT', self.fpu_others_lat)
         iss.isa.add_define('CONFIG_GVSOC_ISS_REGFILE', 'Cv32e40pRegfile')
         iss.isa.add_define('CONFIG_GVSOC_ISS_REGFILE_SCOREBOARD', '1')
         iss.isa.add_include('<cpu/iss_v2/include/cores/cv32e40p/regfile.hpp>')
@@ -241,14 +249,21 @@ class Cv32e40p(RiscvCommon):
     def __init__(self, parent: Component, name: str, config: Cv32e40pConfig,
                  extra_extensions: Iterable[Callable[[], IsaSubset]] = ()):
 
+        # Loads write back in order and only a read of their destination waits
+        # (load_stall in cv32e40p_id_stage.sv): no write-after-write hazard
+        config.scoreboard_waw_no_stall = True
+
         fpu = 'f' in config.isa[4:]
+        # A_EXTENSION of the CV32E40PX
+        amo = 'a' in config.isa[4:]
         zfinx = config.zfinx
         pulp = config.corev_pulp
         cluster = config.corev_cluster
         # cv.elw is decoded in the COREV_PULP custom-0 space (cv32e40p_decoder.sv).
         assert pulp or not cluster, "corev_cluster requires corev_pulp"
 
-        # pulp, cluster, zfinx and the number of HPM counters change the code
+        # pulp, cluster, zfinx, the number of HPM counters and the FPU
+        # latencies change the code
         # built for one ISA string, so they are part of the cache key and name.
         isa_tag = f"{config.isa}_pulp" if pulp else config.isa
         if cluster:
@@ -257,6 +272,12 @@ class Cv32e40p(RiscvCommon):
             isa_tag += '_zfinx'
         if config.num_mhpmcounters != 1:
             isa_tag += f"_mhpm{config.num_mhpmcounters}"
+        if config.fpu_addmul_lat != 0 or config.fpu_others_lat != 0:
+            isa_tag += f"_lat{config.fpu_addmul_lat}{config.fpu_others_lat}"
+        # So do the extra extensions (Xf16alt is on the CV32E40P, off on the
+        # CV32E40PX)
+        for make in extra_extensions:
+            isa_tag += f"_{make.__name__.lower()}"
         cache_key = (type(self).isa_name, isa_tag)
         isa_instance: Isa | None = isa_instances.get(cache_key)
 
@@ -297,6 +318,8 @@ class Cv32e40p(RiscvCommon):
             isa_instances[cache_key] = isa_instance
 
         misa = _MISA_BASE
+        if amo:
+            misa |= 1 << 0    # A (cv32e40px_cs_registers.sv)
         if fpu and not zfinx:
             misa |= 1 << 5    # F
         if pulp:
@@ -311,7 +334,8 @@ class Cv32e40p(RiscvCommon):
                                num_mhpmcounters=config.num_mhpmcounters),
             'exec': Cv32e40pExec(),
             'lsu': Cv32e40pLsu(),
-            'regfile': Cv32e40pRegfileModule(),
+            'regfile': Cv32e40pRegfileModule(fpu_addmul_lat=config.fpu_addmul_lat,
+                                              fpu_others_lat=config.fpu_others_lat),
             'hwloop': Cv32e40pHwloopModule(),
         }
 

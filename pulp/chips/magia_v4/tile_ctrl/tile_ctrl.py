@@ -30,12 +30,12 @@ class TileCtrlConfig(Config):
 
 
 class TileCtrl(gvsoc.systree.Component):
-    """Control registers of a MAGIA v4 tile at 0x1700 (``tile_ctrl.cpp``).
+    """Control registers of a MAGIA v4 tile (``tile_ctrl.cpp``).
 
-    One window for the three RTL slaves behind the control demux: Spatz
-    (offset 0x000, obi_slave_ctrl_spatz), the PULP cluster (0x040,
-    obi_slave_ctrl_cluster) and the collectives (0x100, obi_slave_ctrl_coll,
-    registers only). Accesses are answered inline.
+    Three of the RTL units behind the control demux, each on an input of its
+    own, at the base of its window: Spatz (obi_slave_ctrl_spatz), the PULP
+    cluster (obi_slave_ctrl_cluster) and the collectives
+    (obi_slave_ctrl_coll). Accesses are answered inline.
 
     Parameters
     ----------
@@ -52,8 +52,17 @@ class TileCtrl(gvsoc.systree.Component):
 
         self.add_sources(['pulp/chips/magia_v4/tile_ctrl/tile_ctrl.cpp'])
 
-    def i_INPUT(self) -> gvsoc.systree.SlaveItf:
-        return gvsoc.systree.SlaveItf(self, 'input', signature=IoV2SingleReq())
+    def i_SPATZ_INPUT(self) -> gvsoc.systree.SlaveItf:
+        """Registers of Spatz, offsets from the base of their window."""
+        return gvsoc.systree.SlaveItf(self, 'spatz', signature=IoV2SingleReq())
+
+    def i_CLUSTER_INPUT(self) -> gvsoc.systree.SlaveItf:
+        """Registers of the PULP cluster, offsets from the base of their window."""
+        return gvsoc.systree.SlaveItf(self, 'cluster', signature=IoV2SingleReq())
+
+    def i_COLL_INPUT(self) -> gvsoc.systree.SlaveItf:
+        """Registers of the collectives, offsets from the base of their window."""
+        return gvsoc.systree.SlaveItf(self, 'coll', signature=IoV2SingleReq())
 
     def o_SPATZ_CLK_EN(self, itf: gvsoc.systree.SlaveItf):
         """Fetch enable of Spatz (SPATZ_CLK_EN)."""
@@ -82,3 +91,11 @@ class TileCtrl(gvsoc.systree.Component):
     def o_CLUSTER_START(self, itf: gvsoc.systree.SlaveItf):
         """One-cycle pulse on a non-zero CLUSTER_START write."""
         self.itf_bind('cluster_start', itf, signature='wire<bool>')
+
+    def o_COLL_MASK(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the collective mask (COLL_MASK) to the collective generator."""
+        self.itf_bind('coll_mask', itf, signature='wire<uint32_t>')
+
+    def o_COLL_OP(self, itf: gvsoc.systree.SlaveItf):
+        """Binds the collective op (COLL_OP) to the collective generator."""
+        self.itf_bind('coll_op', itf, signature='wire<uint32_t>')
