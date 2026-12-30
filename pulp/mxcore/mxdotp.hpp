@@ -102,21 +102,94 @@ class MXDotp {
         uint32_t d_bits = 0; // Original FP32 bits of D, preserved for bypass.
     };
 
+    // Both dot-product paths return the rounded FP32 bits and exception flags.
+    struct Fp32Result {
+        uint32_t bits;
+        uint8_t  status;
+    };
+
     explicit MXDotp(std::size_t vector_size);
 
     const Parameters &parameters() const noexcept {
         return parameters_;
     }
+
     Inputs make_inputs() const {
         return Inputs(parameters_.vector_size);
     }
 
     Result compute(const Inputs &input, InputFormat format) const;
 
+    // Round the intermediate result from compute() using this unit's accumulator width.
+    Fp32Result round_fp32(const Result &r) const;
+
+    // A repacked vector may span several scale blocks. Block g uses sa[g] and sb[g * sb_stride].
+    // Add the FP32 accumulator and round once for the entire vector.
+    Fp32Result flexible_dotp(const uint8_t *a, const uint8_t *b, unsigned block_bytes,
+                             const uint8_t *sa, const uint8_t *sb, unsigned sb_stride,
+                             InputFormat format, uint32_t accumulator) const;
+
   private:
     static Parameters make_parameters(std::size_t vector_size);
     Result            accumulate(Result result, const Inputs &input) const;
     Parameters        parameters_;
 };
+
+inline MXDotp::Fp32Result MXDotp::round_fp32(const Result &r) const {
+    if (r.special_raw & 8) {
+        return {(r.special_raw & 2) ? 0x7f800000u | ((r.special_raw & 1u) << 31) : 0x7fc00000u,
+                uint8_t((r.special_raw & 4) ? FpStatus::NV : 0)};
+    }
+
+    if (r.result_is_accumulator) {
+        return {r.d_bits, uint8_t(r.sum_product_is_zero ? 0 : FpStatus::NX)};
+    }
+
+    using U = unsigned __int128;
+    constexpr unsigned precision = DotpFp32PrecisionBits;
+    const unsigned     width = parameters_.extended_sum_width;
+    const U            mask = (U(1) << width) - 1;
+
+    const bool sign = r.sum_product_accumulator_extended < 0;
+    U          magnitude = U(r.sum_product_accumulator_extended) & mask;
+
+    if (sign) {
+        // Negating a discarded nonzero tail borrows one unit from the retained magnitude.
+        magnitude = ((~magnitude) + !r.accumulator_sticky) & mask;
+    }
+
+    unsigned leading = 0;
+
+    if (magnitude) {
+        for (U bit = U(1) << (width - 1); !(magnitude & bit); bit >>= 1) {
+            ++leading;
+        }
+    }
+
+    // Shift out the implicit leading one for normal results. For subnormals the exponent
+    // limits the shift, leaving leading zeros in the fraction.
+    const int      tentative = r.exponent_major - int(leading);
+    const bool     normal = tentative > 0 && magnitude;
+    const unsigned shift = normal ? leading + 1 : unsigned(r.exponent_major) & 511u;
+    const U        window = shift >= width ? 0 : (magnitude << shift) & mask;
+    const unsigned tail = width - precision;
+    const uint32_t mantissa = uint32_t(window >> tail);
+
+    // The low bit of mantissa is the guard bit. Round exact ties toward an even LSB.
+    const bool overflow = normal && tentative >= 255;
+    uint32_t   absolute = overflow ? 0x7f7fffffu : (normal ? unsigned(tentative) << 23 : 0) | (mantissa >> 1);
+    const bool guard = (mantissa & 1) || overflow;
+    const bool sticky = (window & ((U(1) << tail) - 1)) || r.accumulator_sticky || overflow;
+    const bool inexact = guard || sticky;
+    absolute += guard && (sticky || (absolute & 1));
+
+    // Rounding the largest finite value up can also produce infinity.
+    const bool overflow_after = (absolute >> 23) == 255;
+
+    return {(uint32_t(sign) << 31) | absolute,
+            uint8_t((inexact || overflow_after ? FpStatus::NX : 0) |
+                    (overflow || overflow_after ? FpStatus::OF : 0) |
+                    ((absolute >> 23) == 0 && inexact ? FpStatus::UF : 0))};
+}
 
 } // namespace mxcore

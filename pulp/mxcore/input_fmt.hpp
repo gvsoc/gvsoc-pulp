@@ -5,6 +5,9 @@
 
 namespace mxcore {
 
+// Default input block size in bytes. All elements in a block share one scale.
+inline constexpr unsigned DefaultInputBlockBytes = 32;
+
 // Lossless common significand representation for E5M2, E4M3 and E2M1.
 constexpr unsigned InputFractionBits = 3;
 constexpr unsigned Fp32FractionBits = 23;
@@ -42,7 +45,19 @@ struct InputEncoding {
     int exponent_bits;
     int mantissa_bits;
     int bias;
+
+    constexpr unsigned width() const {
+        return 1 + exponent_bits + mantissa_bits;
+    }
+
+    constexpr unsigned elements_per_byte() const {
+        return 8 / width();
+    }
 };
+
+inline constexpr InputEncoding E5M2Encoding{5, 2, 15};
+inline constexpr InputEncoding E4M3Encoding{4, 3, 7};
+inline constexpr InputEncoding E2M1Encoding{2, 1, 1};
 
 InputEncoding get_input_encoding(InputFormat format);
 

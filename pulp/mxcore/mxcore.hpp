@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "input_fmt.hpp"
 #include "mxdotp.hpp"
 #include "quantizer.hpp"
 
@@ -16,8 +17,6 @@
 #include <vp/register.hpp>
 
 namespace mxcore {
-
-inline constexpr unsigned DefaultInputBlockBytes = 32;
 
 // A memory target can install a withdrawal callback while awaiting grant.
 // Keep this interface shared so the TB uses the model's actual request type.

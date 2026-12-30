@@ -1,5 +1,6 @@
 #pragma once
 
+#include "input_fmt.hpp"
 #include "mxdotp.hpp"
 #include "quantizer.hpp"
 
@@ -16,9 +17,6 @@
 #include <vp/register.hpp>
 
 namespace mxcore {
-
-// Default input block size in bytes. All elements in a block share one scale.
-inline constexpr unsigned DefaultInputBlockBytes = 32;
 
 //GVSoC memory request extended for MXCore TCDM accesses
 class TcdmRequest : public vp::IoReq {

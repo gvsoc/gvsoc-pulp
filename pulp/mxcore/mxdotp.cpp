@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mxdotp.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
+
+#include <boost/multiprecision/cpp_int.hpp>
 
 namespace mxcore {
 
@@ -13,16 +16,20 @@ MXDotp::Parameters MXDotp::make_parameters(std::size_t vector_size) {
 
     Parameters params{};
     params.vector_size = vector_size;
+
     // Integer ceil(log2(vector_size)), including non-power-of-two sizes.
     for (std::size_t remaining = vector_size - 1; remaining != 0; remaining >>= 1) {
         ++params.vector_bits;
     }
+
     params.sum_width = DotpProductShiftWidth + params.vector_bits;
     params.fixed_sum_width = 1 + DotpFp32PrecisionBits + 1 + (params.sum_width - 1);
     params.extended_sum_width = params.fixed_sum_width + DotpFp32PrecisionBits;
+
     if (params.extended_sum_width >= DotpWideBits) {
         throw std::invalid_argument("MXDotp vector_size exceeds the signed wide accumulator capacity");
     }
+
     params.exponent_major_offset = DotpFp32Bias - int(DotpAnchor) + int(params.fixed_sum_width) - 1;
     params.max_acc_shift = int(params.fixed_sum_width) - int(DotpFp32PrecisionBits) - 1;
     return params;
@@ -32,15 +39,17 @@ MXDotp::MXDotp(std::size_t vector_size) : parameters_(make_parameters(vector_siz
 }
 
 MXDotp::Result MXDotp::compute(const Inputs &input, InputFormat format) const {
-    get_input_encoding(format);
+    const auto encoding = get_input_encoding(format);
     const bool packed_fp4 = format == InputFormat::E2M1;
     if (packed_fp4 && parameters_.vector_size != 32) {
         throw std::invalid_argument("FP4 requires VS=32 packed bytes (64 E2M1 elements)");
     }
+
     if (input.a.size() != parameters_.vector_size || input.b.size() != parameters_.vector_size) {
         throw std::invalid_argument("MXDotp input lengths must match the configured vector_size");
     }
-    const std::size_t elements = parameters_.vector_size * (packed_fp4 ? 2 : 1);
+
+    const std::size_t elements = parameters_.vector_size * encoding.elements_per_byte();
     std::vector<InputInfo> decoded_a(elements);
     std::vector<InputInfo> decoded_b(elements);
 
@@ -56,11 +65,13 @@ MXDotp::Result MXDotp::compute(const Inputs &input, InputFormat format) const {
     const Fp32Info info_d = decode_fp32(input.d_bits);
     // RTL evaluates special cases in parallel; the functional model resolves them first.
     result.special_raw = special_cases(decoded_a.data(), decoded_b.data(), decoded_a.size(), info_d);
+
     // gwaihir's fpnew_mxdotp_multi_opt classifies E8M0 0xff as NaN.
     // A NaN scale overrides an infinity result as well as a finite result.
     if (input.scale_a == 0xff || input.scale_b == 0xff) {
         result.special_raw = 0x8u | (result.special_raw & 0x4u);
     }
+
     if ((result.special_raw & 0x8u) != 0) {
         return result;
     }
@@ -77,11 +88,13 @@ MXDotp::Result MXDotp::compute(const Inputs &input, InputFormat format) const {
         lane.exponent_b = b.unbiased_exponent;
         const int exponent_product = lane.exponent_a + lane.exponent_b;
         lane.shift_amount = unsigned(DotpProductShiftOffset + exponent_product);
+
         // Special cases were resolved above, so zero operand makes this term zero.
         // Trace fields retain their defaults for the skipped multiplication and alignment.
         if (a.classification == FpClass::Zero || b.classification == FpClass::Zero) {
             continue;
         }
+
         const int product_unsigned_ab = int(lane.significand_a * lane.significand_b);
         lane.product_signed = a.sign != b.sign ? -product_unsigned_ab : product_unsigned_ab;
         // Aligned input products fit in 67 signed bits. Keep the sign through multiplication.
@@ -148,7 +161,110 @@ MXDotp::Result MXDotp::accumulate(Result result, const Inputs &input) const {
         result.sum_product_accumulator * extended_unit + DotpWide(result.accumulator_remaining);
     result.result_is_accumulator = result.result_is_accumulator_uncond ||
                                    (result.result_is_accumulator_if_sop_zero && result.sum_product_is_zero);
+
     return result;
+}
+
+// All finite products and the FP32 feedback are exact integers in units 2^-512.
+// This covers the complete E8M0 exponent range, including cancellation between
+// differently scaled blocks inside one vector, before one FP32 RNE rounding.
+MXDotp::Fp32Result MXDotp::flexible_dotp(const uint8_t *a, const uint8_t *b, unsigned block_bytes,
+                                         const uint8_t *sa, const uint8_t *sb, unsigned sb_stride,
+                                         InputFormat format, uint32_t accumulator) const {
+    using boost::multiprecision::cpp_int;
+
+    constexpr int          unit_exponent = -512;
+    const auto             encoding = get_input_encoding(format);
+    const bool             packed = format == InputFormat::E2M1;
+    const std::size_t      elements = parameters_.vector_size * encoding.elements_per_byte();
+    std::vector<InputInfo> da(elements), db(elements);
+    bool                   nan_scale = false;
+    cpp_int                sum = 0;
+
+    for (std::size_t i = 0; i < elements; ++i) {
+        const unsigned    shift = packed ? (i % 2) * 4 : 0;
+        const std::size_t byte = packed ? i / 2 : i;
+        da[i] = classify_input(a[byte] >> shift, format);
+        db[i] = classify_input(b[byte] >> shift, format);
+        const std::size_t group = byte / block_bytes;
+        const uint8_t     as = sa[group], bs = sb[group * sb_stride];
+        nan_scale |= as == 255 || bs == 255;
+
+        if (da[i].classification != FpClass::Normal && da[i].classification != FpClass::Subnormal) {
+            continue;
+        }
+
+        if (db[i].classification != FpClass::Normal && db[i].classification != FpClass::Subnormal) {
+            continue;
+        }
+
+        const int exponent = da[i].unbiased_exponent + db[i].unbiased_exponent - 2 * int(InputFractionBits) +
+                             int(as) + int(bs) - 254;
+
+        const cpp_int product = da[i].significand * db[i].significand;
+        const unsigned offset = unsigned(exponent - unit_exponent);
+
+        if (da[i].sign != db[i].sign) {
+            sum -= product << offset;
+        } else {
+            sum += product << offset;
+        }
+    }
+
+    const auto acc = decode_fp32(accumulator);
+    const auto special = special_cases(da.data(), db.data(), elements, acc);
+
+    // A NaN scale overrides even an infinite result. Keep any invalid-operation flag.
+    if (nan_scale || (special & 8)) {
+        return {nan_scale || !(special & 2) ? 0x7fc00000u : 0x7f800000u | ((special & 1u) << 31),
+                uint8_t(special & 4 ? FpStatus::NV : 0)};
+    }
+
+    if (acc.normal || acc.subnormal) {
+        cpp_int integer = (uint32_t(acc.normal) << 23) | acc.fraction;
+        integer <<= unsigned((acc.normal ? int(acc.exponent) - 150 : -149) - unit_exponent);
+        sum += acc.sign ? -integer : integer;
+    }
+
+    if (sum == 0) {
+        return {0, 0};
+    }
+
+    const bool sign = sum < 0;
+    if (sign) {
+        sum = -sum;
+    }
+
+    // Keep 24 significant bits for normal results. Subnormals have a fixed LSB of 2^-149.
+    int           exponent = int(boost::multiprecision::msb(sum)) + unit_exponent;
+    const int     shift = std::max(-149 - unit_exponent, exponent - 23 - unit_exponent);
+    cpp_int       rounded = sum >> shift;
+    const cpp_int remainder = sum - (rounded << shift);
+    const cpp_int half = cpp_int(1) << (shift - 1);
+    const bool    inexact = remainder != 0;
+
+    if (remainder > half || (remainder == half && bool(rounded & 1))) {
+        ++rounded;
+    }
+
+    if (exponent >= -126 && rounded >= (cpp_int(1) << 24)) {
+        rounded >>= 1;
+        ++exponent;
+    }
+
+    if (exponent > 127) {
+        return {(uint32_t(sign) << 31) | 0x7f800000u, uint8_t(FpStatus::OF | FpStatus::NX)};
+    }
+
+    uint32_t magnitude = rounded.convert_to<uint32_t>();
+    if (exponent >= -126) {
+        magnitude = (uint32_t(exponent + 127) << 23) | (magnitude & 0x7fffff);
+    }
+
+    const uint8_t flags =
+        uint8_t((inexact ? FpStatus::NX : 0) | (inexact && magnitude < 0x800000 ? FpStatus::UF : 0));
+
+    return {(uint32_t(sign) << 31) | magnitude, flags};
 }
 
 } // namespace mxcore

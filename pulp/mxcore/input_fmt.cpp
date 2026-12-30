@@ -7,13 +7,12 @@ namespace mxcore {
 
 InputEncoding get_input_encoding(InputFormat format) {
     switch (format) {
-    // exponent_bits, mantissa_bits, bias
     case InputFormat::E5M2:
-        return {5, 2, 15};
+        return E5M2Encoding;
     case InputFormat::E4M3:
-        return {4, 3, 7};
+        return E4M3Encoding;
     case InputFormat::E2M1:
-        return {2, 1, 1};
+        return E2M1Encoding;
     }
     throw std::invalid_argument("Input format must be E5M2 (3), MX E4M3 (5) or E2M1 (8)");
 }

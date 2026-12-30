@@ -3,6 +3,7 @@
 #include "input_fmt.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <stdexcept>
 
 namespace mxcore {
@@ -120,7 +121,9 @@ struct BlockScale {
     uint8_t value;
     bool poison;
 };
-static BlockScale compute_block_scale(const std::array<uint32_t, 32> &block, int maximum_exponent) {
+
+static BlockScale compute_block_scale(const std::array<uint32_t, OutputBlockSize> &block,
+                                      int maximum_exponent) {
     unsigned maximum = 0;
     bool special = false;
     for (uint32_t value : block) {
@@ -131,33 +134,40 @@ static BlockScale compute_block_scale(const std::array<uint32_t, 32> &block, int
     const int exponent = int(maximum) - 127 - maximum_exponent;
     return {uint8_t(std::clamp(exponent, -127, 127) + 127), special || exponent > 127};
 }
-static QuantizedBlock quantize_fp4_block(const std::array<uint32_t, 32> &block, bool enable_poison) {
+
+static QuantizedBlock quantize_fp4_block(const std::array<uint32_t, OutputBlockSize> &block,
+                                         bool enable_poison) {
     const auto scale = compute_block_scale(block, 2);
     const bool poisoned = enable_poison && scale.poison;
-    QuantizedBlock result{std::vector<uint8_t>(16, 0), uint8_t(poisoned ? 0xff : scale.value)};
+    QuantizedBlock result{std::vector<uint8_t>(block.size() / 2, 0), uint8_t(poisoned ? 0xff : scale.value)};
     for (unsigned i = 0; i < block.size(); ++i) {
         const uint8_t value = poisoned ? 0 : quantize_fp4_element(block[i], scale.value);
         result.data[i / 2] |= value << (4 * (i % 2));
     }
     return result;
 }
-static QuantizedBlock quantize_e5m2_block(const std::array<uint32_t, 32> &block, bool enable_poison) {
+
+static QuantizedBlock quantize_e5m2_block(const std::array<uint32_t, OutputBlockSize> &block,
+                                          bool enable_poison) {
     const auto scale = compute_block_scale(block, 15);
     const bool poisoned = enable_poison && scale.poison;
-    QuantizedBlock result{std::vector<uint8_t>(32, 0), scale.value};
+    QuantizedBlock result{std::vector<uint8_t>(block.size(), 0), scale.value};
     for (unsigned i = 0; i < block.size(); ++i)
         result.data[i] = poisoned ? 0x7d : quantize_e5m2_element(block[i], scale.value);
     return result;
 }
-static QuantizedBlock quantize_e4m3_block(const std::array<uint32_t, 32> &block, bool enable_poison) {
+
+static QuantizedBlock quantize_e4m3_block(const std::array<uint32_t, OutputBlockSize> &block,
+                                          bool enable_poison) {
     const auto scale = compute_block_scale(block, 8);
     const bool poisoned = enable_poison && scale.poison;
-    QuantizedBlock result{std::vector<uint8_t>(32, 0), scale.value};
+    QuantizedBlock result{std::vector<uint8_t>(block.size(), 0), scale.value};
     for (unsigned i = 0; i < block.size(); ++i)
         result.data[i] = poisoned ? 0x7f : quantize_e4m3_element(block[i], scale.value);
     return result;
 }
-QuantizedBlock quantize_block(const std::array<uint32_t, 32> &block,
+
+QuantizedBlock quantize_block(const std::array<uint32_t, OutputBlockSize> &block,
                               OutputFormat format, bool enable_poison) {
     switch (format) {
     case OutputFormat::E2M1: return quantize_fp4_block(block, enable_poison);
@@ -165,6 +175,41 @@ QuantizedBlock quantize_block(const std::array<uint32_t, 32> &block,
     case OutputFormat::E4M3: return quantize_e4m3_block(block, enable_poison);
     default: throw std::invalid_argument("Block quantization requires E5M2, E4M3 or E2M1 output");
     }
+}
+
+QuantizedRow quantize_row(const std::vector<uint32_t> &row, OutputFormat format, bool enable_poison) {
+    QuantizedRow result;
+    if (format == OutputFormat::BF16) {
+        result.data.reserve(row.size() * 2);
+        for (uint32_t bits : row) {
+            const uint16_t value = quantize_bf16(bits);
+            result.data.push_back(uint8_t(value));
+            result.data.push_back(uint8_t(value >> 8));
+        }
+        return result;
+    }
+
+    if (!output_has_scale(format)) {
+        throw std::invalid_argument("Row quantization requires BF16 or MX output");
+    }
+
+    const unsigned bits = output_bits(format);
+    result.data.reserve((row.size() * bits + 7) / 8);
+    result.scales.reserve(output_block_count(row.size()));
+
+    for (std::size_t group = 0; group < row.size(); group += OutputBlockSize) {
+        // Zero-pad a short final block for quantization and keep only its active lanes.
+        std::array<uint32_t, OutputBlockSize> block{};
+        const auto count = std::min(block.size(), row.size() - group);
+        std::copy_n(row.begin() + group, count, block.begin());
+
+        const auto q = quantize_block(block, format, enable_poison);
+        const auto bytes = (count * bits + 7) / 8;
+        result.data.insert(result.data.end(), q.data.begin(), q.data.begin() + bytes);
+        result.scales.push_back(q.scale);
+    }
+
+    return result;
 }
 
 } // namespace mxcore
