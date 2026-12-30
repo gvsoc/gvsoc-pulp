@@ -4,7 +4,9 @@
 #include <vp/register.hpp>
 #include <vp/time/time_event.hpp>
 #include "tb_tcdm_memory.hpp"
+#include "pulp/mxcore/mxcore_regs.hpp"
 #include "pulp/mxcore/mxcore.hpp"
+#include "pulp/mxcore/quantizer.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -168,10 +170,12 @@ private:
         mxcore::tb::MemoryBeat beat;
         bool cancelled = false;
     };
+
     struct MemoryResponse {
         MemoryRequest transfer;
         int64_t ready_at;
     };
+
     std::deque<MemoryRequest> memory_requests;
     std::deque<MemoryResponse> memory_responses;
     using WallClock = std::chrono::steady_clock;
@@ -186,13 +190,14 @@ private:
         unsigned m, k, n, standalone_input_bits;
         bool preload, standalone;
         std::string input_format, output_format, input_file, golden_file;
-        std::array<uint32_t, 16> registers;
+        mxcore::ConfigBank registers;
         unsigned result_base, scale_base, result_bytes, scale_bytes, result_bits;
         unsigned required_input_bytes, memory_bytes;
         std::vector<uint8_t> golden;
         uint32_t trigger = 0;
         JobTiming timing;
     };
+
     std::vector<uint8_t> memory;
     std::string output_file;
     Job single_job{};
@@ -237,7 +242,7 @@ private:
         const unsigned inner_blocks = (job.k + input_block_elements - 1) / input_block_elements;
         const unsigned compute_chunks = job.k / elements_per_dotp;
         const unsigned sa_vec_per_block = std::min(block_bytes / VS, compute_chunks);
-        const unsigned output_groups_per_row = (NPE + 31) / 32;
+        const unsigned output_groups_per_row = mxcore::output_block_count(NPE);
 
         const unsigned b_base = job.standalone ? ABase : ABase + job.m * job.k * input_bits / 8;
         const unsigned scale_a_base = job.standalone ? ABase : b_base + job.k * job.n * input_bits / 8;
@@ -255,18 +260,30 @@ private:
         job.memory_bytes = std::max(job.scale_base + job.scale_bytes, job.result_base + job.result_bytes) +
                            Bandwidth;
 
-        job.registers = {ABase, b_base, scale_a_base, scale_b_base,
-                         job.result_base, job.result_base, job.scale_base,
-                         ((job.n & 1023u) << 22) | (job.k << 10) | (job.m & 1023u),
-                         input_control | (19u << 3) | output_control | (uint32_t(job.preload) << 26) |
-                             (uint32_t(job.standalone) << 27) |
-                             (uint32_t(job.standalone && job.standalone_input_bits == 16) << 28),
-                         ((sa_vec_per_block & 63u) << 23) | ((inner_blocks & 127u) << 16) |
-                             ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u),
-                         Reuse * VS * input_bits, NPE * VS * input_bits,
-                         Reuse * NPE * (job.standalone ? job.standalone_input_bits : 32),
-                         Reuse * NPE * job.result_bits, Reuse * output_groups_per_row * 8,
-                         Reuse * compute_chunks};
+        auto &regs = job.registers;
+        regs[mxcore::VECTOR_A_PTR] = ABase;
+        regs[mxcore::VECTORS_B_PTR] = b_base;
+        regs[mxcore::SCALE_A_PTR] = scale_a_base;
+        regs[mxcore::SCALE_B_PTR] = scale_b_base;
+        regs[mxcore::PRELOAD_BIAS_PTR] = job.result_base;
+        regs[mxcore::RESULT_PTR] = job.result_base;
+        regs[mxcore::RESULT_SCALE_PTR] = job.scale_base;
+
+        regs[mxcore::GEMM_SIZE] = ((job.n & 1023u) << 22) | (job.k << 10) | (job.m & 1023u);
+        regs[mxcore::CTRL_ENGINE] =
+            input_control | (uint32_t(mxcore::Operation::SDOTP) << 3) | output_control |
+            (uint32_t(job.preload) << 26) | (uint32_t(job.standalone) << 27) |
+            (uint32_t(job.standalone && job.standalone_input_bits == 16) << 28);
+        regs[mxcore::TILE_COUNTS] =
+            ((sa_vec_per_block & 63u) << 23) | ((inner_blocks & 127u) << 16) |
+            ((inner_tiles & 127u) << 9) | ((b_col_tiles & 31u) << 4) | (a_row_tiles & 15u);
+
+        regs[mxcore::A_TILE_SIZE] = Reuse * VS * input_bits;
+        regs[mxcore::B_TILE_SIZE] = NPE * VS * input_bits;
+        regs[mxcore::PRELOAD_TILE_SIZE] = Reuse * NPE * (job.standalone ? job.standalone_input_bits : 32);
+        regs[mxcore::RESULT_TILE_SIZE] = Reuse * NPE * job.result_bits;
+        regs[mxcore::RESULT_SCALE_TILE_SIZE] = Reuse * output_groups_per_row * mxcore::ScaleWidth;
+        regs[mxcore::ITER_COUNT] = Reuse * compute_chunks;
 
         return job;
     }
@@ -289,7 +306,7 @@ private:
             load_golden(job);
             job.trigger = entry->get_child_int("trigger_value");
 
-            for (unsigned i = 0; i < 7; ++i) {
+            for (unsigned i = mxcore::VECTOR_A_PTR; i <= mxcore::RESULT_SCALE_PTR; ++i) {
                 job.registers[i] += uint32_t(base);
             }
 
@@ -849,15 +866,15 @@ private:
             }
 
             case Phase::SOFT_CLEAR:
-                self.peripheral(0x14, true, 0);
+                self.peripheral(mxcore::SOFT_CLEAR, true, 0);
                 break;
 
             case Phase::ACQUIRE:
-                self.peripheral(0x04, false);
+                self.peripheral(mxcore::ACQUIRE, false);
                 break;
 
             case Phase::PROGRAM:
-                self.peripheral(0x20 + self.register_index * 4, true,
+                self.peripheral(mxcore::CONFIG_BASE + self.register_index * 4, true,
                                 self.submitting_job().registers[self.register_index]);
                 break;
 
@@ -872,7 +889,7 @@ private:
                               << '\n';
                 }
 
-                self.peripheral(0x00, true, self.submitting_job().trigger);
+                self.peripheral(mxcore::TRIGGER, true, self.submitting_job().trigger);
                 break;
 
             case Phase::TRIGGER_RETURN:
@@ -894,19 +911,19 @@ private:
                 break;
 
             case Phase::VERIFY_FINISHED:
-                self.peripheral(0x08, false);
+                self.peripheral(mxcore::FINISHED, false);
                 break;
 
             case Phase::VERIFY_STATUS:
-                self.peripheral(0x0c, false);
+                self.peripheral(mxcore::STATUS, false);
                 break;
 
             case Phase::VERIFY_RUNNING:
-                self.peripheral(0x10, false);
+                self.peripheral(mxcore::RUNNING, false);
                 break;
 
             case Phase::FINISH_CLEAR:
-                self.peripheral(0x14, true, 0);
+                self.peripheral(mxcore::SOFT_CLEAR, true, 0);
                 break;
 
             case Phase::FINISH_CLEAR_RETURN:
