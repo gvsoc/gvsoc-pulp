@@ -1,0 +1,15 @@
+/.clang-format
+
+# Shared test data and simulation outputs.
+/testdata/input/
+/testdata/golden/
+/work/regression/
+/build/
+
+# Local simulation waveforms and logs.
+*.vcd
+*.fst
+*.wlf
+*.log
+transcript
+modelsim.ini
