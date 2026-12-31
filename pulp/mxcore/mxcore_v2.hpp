@@ -529,8 +529,7 @@ class MXCore : public vp::Component {
     bool     output_can_push(unsigned output) const;
     void     output_push(unsigned output, Bytes row);
     bool     output_valid(unsigned output, bool final) const;
-    unsigned output_peek(unsigned output, uint8_t *data) const;
-    void     output_pop(unsigned output);
+    unsigned output_take(unsigned output, uint8_t *data);
 
     /************************************************************
      *                Matrix Computation Helpers                *
@@ -751,7 +750,7 @@ class MXCore : public vp::Component {
     bool                                   scale_b_short = false;
 
     // Output buffer control. Index 0 for Z and index 1 for ScaleZ.
-    std::array<unsigned, NB_OUTPUT_STREAMS> output_row_bytes{};
+    std::array<unsigned, NB_OUTPUT_STREAMS> output_row_bits{};
     std::array<unsigned, NB_OUTPUT_STREAMS> output_lanes{};
     std::array<unsigned, NB_OUTPUT_STREAMS> output_slice{};
     bool                                    result_rr_counter = false;

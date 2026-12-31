@@ -1353,7 +1353,8 @@ void MXCore::init_flexible_meta_data() {
         this->stream_total[STREAM_C] = c.beats(this->bandwidth);
     }
 
-    const uint64_t result_bytes = uint64_t(this->m_size) * this->n_size * this->result_bits / 8;
+    const uint64_t result_bytes =
+        mxcore::packed_bytes(uint64_t(this->m_size) * this->n_size * this->result_bits);
     const uint64_t scale_bytes =
         uint64_t(this->m_size) * this->b_col_tiles * mxcore::output_block_count(this->npe);
     this->stream_total[STREAM_Z] = (result_bytes + this->bandwidth - 1) / this->bandwidth;
@@ -2013,13 +2014,12 @@ unsigned MXCore::process_iter_instruction(uint8_t *buf, unsigned instr) {
     case STREAM_Z:
     case STREAM_SZ: {
         const unsigned output = instr == STREAM_Z ? 0 : 1;
-        const unsigned size = this->output_peek(output, buf);
+        const unsigned size = this->output_take(output, buf);
 
         if (!size) {
             throw std::logic_error("empty MXCore store instruction");
         }
 
-        this->output_pop(output);
         return size;
     }
 
@@ -2938,17 +2938,19 @@ void MXCore::init_output_buffers() {
     this->result_buffer.clear();
     this->result_scale_buffer.clear();
     const unsigned scale_bytes = mxcore::output_block_count(this->npe);
-    this->output_row_bytes = {this->npe * this->result_bits / 8, scale_bytes};
+
+    // One PE produces a 4-bit Z row in FP4 mode. Count FIFO lanes before rounding to bytes.
+    this->output_row_bits = {this->npe * this->result_bits, scale_bytes * mxcore::ScaleWidth};
 
     for (unsigned output = 0; output < NB_OUTPUT_STREAMS; ++output) {
-        this->output_lanes[output] = std::max(1u, this->bandwidth / this->output_row_bytes[output]);
+        this->output_lanes[output] = std::max(1u, this->bandwidth * 8 / this->output_row_bits[output]);
     }
 
     this->output_slice.fill(0);
 }
 
 bool MXCore::result_ready() const {
-    // With two FP4 outputs, Z and SZ each carry one byte. Repacked MX rows need space in both FIFOs.
+    // Repacked MX rows need space in both FIFOs, even when SZ fills faster than Z.
     return this->output_can_push(0) &&
            (!this->repack_streams || !this->quantize_mx || this->output_can_push(1));
 }
@@ -2961,7 +2963,7 @@ bool MXCore::output_can_push(unsigned output) const {
 }
 
 void MXCore::output_push(unsigned output, Bytes row) {
-    const unsigned row_bytes = this->output_row_bytes[output];
+    const unsigned row_bytes = mxcore::packed_bytes(this->output_row_bits[output]);
     auto          &rows = this->get_output_buffer(output);
 
     if (!this->output_can_push(output) || row.size() != row_bytes) {
@@ -2972,69 +2974,51 @@ void MXCore::output_push(unsigned output, Bytes row) {
 }
 
 bool MXCore::output_valid(unsigned output, bool final) const {
-    const unsigned beat = this->bandwidth;
-    const unsigned row_bytes = this->output_row_bytes[output];
-    const unsigned lanes = this->output_lanes[output];
-    const auto    &rows = this->get_output_buffer(output);
-    const bool     scales = output == 1;
+    const auto &rows = this->get_output_buffer(output);
+    const bool scales = output == 1;
 
-    // A short final beat is legal only for scales or repacked data.
-    return row_bytes >= beat
-               ? !rows.empty()
-               : rows.size() >= lanes || ((scales || this->repack_streams) && final && !rows.empty());
+    // A wide row supplies at least one beat. Only scales and repacked data allow a short tail.
+    return rows.size() >= this->output_lanes[output] ||
+           ((scales || this->repack_streams) && final && !rows.empty());
 }
 
-unsigned MXCore::output_peek(unsigned output, uint8_t *data) const {
-    const unsigned  beat = this->bandwidth;
-    const unsigned  row_bytes = this->output_row_bytes[output];
-    const unsigned  lanes = this->output_lanes[output];
-    const unsigned &slice = this->output_slice[output];
-    const auto     &rows = this->get_output_buffer(output);
+unsigned MXCore::output_take(unsigned output, uint8_t *data) {
+    const unsigned beat = this->bandwidth;
+    const unsigned row_bits = this->output_row_bits[output];
+    const unsigned row_bytes = mxcore::packed_bytes(row_bits);
+    auto          &rows = this->get_output_buffer(output);
 
     if (row_bytes >= beat) {
+        unsigned &slice = this->output_slice[output];
         std::memcpy(data, rows.front().data() + slice * beat, beat);
+        if (++slice == row_bytes / beat) {
+            slice = 0;
+            rows.pop_front();
+        }
         return beat;
     }
 
-    // The FIFO may already contain the next job's rows. Stop packing at the current job's boundary.
-    const uint64_t remaining = this->output_jobs.front().rows * row_bytes -
-                               uint64_t(this->output_jobs.front().issued[output]) * beat;
-    const unsigned count = row_bytes >= beat
-                               ? 1
-                               : std::min<uint64_t>(std::min<std::size_t>(lanes, rows.size()),
-                                                    remaining / row_bytes);
-
-    for (unsigned i = 0; i < count; ++i) {
-        std::memcpy(data + i * row_bytes, rows[i].data(), row_bytes);
-    }
-
-    return count * row_bytes;
-}
-
-void MXCore::output_pop(unsigned output) {
-    const unsigned beat = this->bandwidth;
-    const unsigned row_bytes = this->output_row_bytes[output];
+    // Stop at the current job's last row, even if the next job is already in the FIFO.
+    const auto    &job = this->output_jobs.front();
     const unsigned lanes = this->output_lanes[output];
-    unsigned      &slice = this->output_slice[output];
-    auto          &rows = this->get_output_buffer(output);
-
-    if (row_bytes > beat) {
-        if (++slice != row_bytes / beat) {
-            return;
-        }
-        slice = 0;
-    }
-
-    const uint64_t remaining = this->output_jobs.front().rows * row_bytes -
-                               uint64_t(this->output_jobs.front().issued[output]) * beat;
-    const unsigned count = row_bytes >= beat
-                               ? 1
-                               : std::min<uint64_t>(std::min<std::size_t>(lanes, rows.size()),
-                                                    remaining / row_bytes);
+    const uint64_t remaining = job.rows - uint64_t(job.issued[output]) * lanes;
+    const unsigned count = std::min<uint64_t>({lanes, rows.size(), remaining});
 
     for (unsigned i = 0; i < count; ++i) {
+        if (row_bits == 4) {
+            // Pack consecutive rows low nibble first. An odd tail leaves the high nibble zero.
+            if (i % 2 == 0) {
+                data[i / 2] = rows.front()[0] & 0xf;
+            } else {
+                data[i / 2] |= rows.front()[0] << 4;
+            }
+        } else {
+            std::memcpy(data + i * row_bytes, rows.front().data(), row_bytes);
+        }
         rows.pop_front();
     }
+
+    return mxcore::packed_bytes(count * row_bits);
 }
 
 void MXCore::append32(Bytes &bytes, uint32_t value) {

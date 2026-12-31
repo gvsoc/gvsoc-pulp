@@ -194,7 +194,7 @@ QuantizedRow quantize_row(const std::vector<uint32_t> &row, OutputFormat format,
     }
 
     const unsigned bits = output_bits(format);
-    result.data.reserve((row.size() * bits + 7) / 8);
+    result.data.reserve(packed_bytes(row.size() * bits));
     result.scales.reserve(output_block_count(row.size()));
 
     for (std::size_t group = 0; group < row.size(); group += OutputBlockSize) {
@@ -204,7 +204,7 @@ QuantizedRow quantize_row(const std::vector<uint32_t> &row, OutputFormat format,
         std::copy_n(row.begin() + group, count, block.begin());
 
         const auto q = quantize_block(block, format, enable_poison);
-        const auto bytes = (count * bits + 7) / 8;
+        const auto bytes = packed_bytes(count * bits);
         result.data.insert(result.data.end(), q.data.begin(), q.data.begin() + bytes);
         result.scales.push_back(q.scale);
     }

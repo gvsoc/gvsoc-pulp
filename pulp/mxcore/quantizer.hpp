@@ -15,6 +15,11 @@ constexpr std::size_t output_block_count(std::size_t elements) {
     return elements / OutputBlockSize + (elements % OutputBlockSize != 0);
 }
 
+// A partial final byte still occupies one byte in storage.
+constexpr std::size_t packed_bytes(std::size_t bits) {
+    return (bits + 7) / 8;
+}
+
 enum class OutputFormat : uint8_t {
     FP32,
     E5M2,

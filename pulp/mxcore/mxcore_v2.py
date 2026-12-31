@@ -25,12 +25,12 @@ class MXCore(gvsoc.systree.Component):
         Instance name within the parent.
     vector_size: int
         Hardware byte lanes (VS): VS FP8 pairs or 2*VS packed FP4 pairs.
-        Powers of two in [2,1024]. FP4 packs two elements per byte.
+        Powers of two in [1,1024]. FP4 packs two elements per byte.
     npe: int
-        Number of dot products issued in parallel, a power of two in [2,1024].
+        Number of dot products issued in parallel, a power of two in [1,1024].
         NPE<32 quantizes a zero-padded block and emits only valid elements.
     reuse: int
-        Rows sharing B inputs and partial sums, a power of two in [2,1024].
+        Rows sharing B inputs and partial sums, a power of two in [1,1024].
     num_pipe_regs: int
         Four, matching the fixed pipeline in fpnew_mxdotp_multi_opt.
     tcdm_bank_width: int
@@ -72,8 +72,8 @@ class MXCore(gvsoc.systree.Component):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f'MXCore {key} must be an integer')
 
-        for key, low, high in [('vector_size', 2, 1024), ('npe', 2, 1024),
-                               ('reuse', 2, 1024), ('input_block_bytes', 2, 1024),
+        for key, low, high in [('vector_size', 1, 1024), ('npe', 1, 1024),
+                               ('reuse', 1, 1024), ('input_block_bytes', 2, 1024),
                                ('tcdm_bank_width', 1, 512),
                                ('tcdm_bank_number', 1, 512)]:
             value = properties[key]

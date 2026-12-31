@@ -84,12 +84,20 @@ must match the TB configuration and golden output format.
 | `stall_probability`, `stall_seed` | — | Per-port stall probability and reproducible random seed. | `0.1`, `1` |
 | `grant_file` | — | With `no_stalls=0`, replay decimal absolute cycle + hex 16-bit grant mask per line. Missing cycles grant all ports. | Empty |
 
-`vs`, `npe`, `reuse`, must be powers of two in
-`[2,1024]`. M must be a multiple of `reuse`, N a multiple of `npe`, and GEMM K
+`vs`, `npe` and `reuse` must be powers of two in `[1,1024]`.
+`input_block_bytes` remains a power of two in `[2,1024]`.
+M must be a multiple of `reuse`, N a multiple of `npe`, and GEMM K
 a multiple of `vs` for FP8/FP8ALT or `2*vs` for FP4. M/N are limited to 1024;
 for power-of-two matrix sizes, the maximum K is 2048.
 
-For quantized outputs (fp4, fp8, fp8alt), each group of up to 32 output elements shares one scale. This grouping is independent of input_block_bytes. FP32 and BF16 outputs do not use shared scales.
+For quantized outputs (FP4, FP8, FP8ALT), each group of up to 32 elements
+within an NPE row shares one scale, independent of `input_block_bytes`. FP32
+and BF16 outputs do not use shared scales.
+
+With `npe=1`, each FP4 result has its own scale. Z packs two consecutive
+results per byte, low nibble first. An odd final result leaves the high nibble
+zero. Each job starts at a new byte. A 64-byte beat holds 128 Z values or
+64 scales. This configuration uses the repacked path with exploratory timing.
 
 ## Multiple jobs and more vectors
 
