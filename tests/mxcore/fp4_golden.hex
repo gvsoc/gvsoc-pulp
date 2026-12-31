@@ -1,0 +1,4 @@
+// Z = [2, -2, 2]. Pack FP4 [4, -4, 4] low nibble first,
+// followed by three E8M0 scales of 0.5 and final word padding.
+7e7e06e6
+0000007e

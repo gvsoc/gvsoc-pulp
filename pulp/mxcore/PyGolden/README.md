@@ -1,15 +1,16 @@
 Shared MXCore PyGolden generator for the GVSoC V1 and V2 testbenches.
 
-Run commands from `pulp/mxcore`, which contains these sibling directories:
+Run commands from `pulp/mxcore`. Paths below start at the PULP repository root.
 
 ```text
-mxcore/
+pulp/mxcore/
   PyGolden/
-  tb/
-  tb_v2/
   testdata/
     input/
     golden/
+tests/mxcore/
+  tb/
+  tb_v2/
 ```
 
 Generate a small GEMM case with a vector crossing several input scale blocks:
@@ -29,15 +30,15 @@ under `golden/`, with separate `result`, `result_bf16`, `result_mx`,
 Pass the selected files as `memory_file` and `golden_file` to either testbench:
 
 ```sh
-make -C tb_v2 run m=4 k=16 n=4 vs=8 npe=4 reuse=4 input_block_bytes=2 \
+make -C ../../tests/mxcore/tb_v2 run m=4 k=16 n=4 vs=8 npe=4 reuse=4 input_block_bytes=2 \
   input=fp8 output=fp32 preload=0 \
-  memory_file=../testdata/input/nopreload/data_memory_FP8_VS8_MX4_O4_M4_K16_N4_BS2.txt \
-  golden_file=../testdata/golden/nopreload/result/result_FP8_VS8_MX4_O4_M4_K16_N4_BS2.txt
+  memory_file="$PWD/testdata/input/nopreload/data_memory_FP8_VS8_MX4_O4_M4_K16_N4_BS2.txt" \
+  golden_file="$PWD/testdata/golden/nopreload/result/result_FP8_VS8_MX4_O4_M4_K16_N4_BS2.txt"
 ```
 
-Use `-C tb` for V1. Without an explicit `golden_file`, both testbenches look for
-`testdata/golden/result_<input suffix>.txt`, as used by the existing benchmark
-data. There are no compatibility directories or links under the testbenches.
+Use `-C ../../tests/mxcore/tb` for V1. Without an explicit `golden_file`, both
+testbenches look for `pulp/mxcore/testdata/golden/result_<input suffix>.txt`
+in the PULP repository, as used by the existing benchmark data.
 
 The original RTL helpers, regression configuration and notebooks are included.
 Generate GEMM, standalone FP32/BF16 quantization and multi-job vectors from a

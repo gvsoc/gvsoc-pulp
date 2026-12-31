@@ -2,8 +2,9 @@ from pathlib import Path
 import math
 import json
 import gvsoc.systree
+from gvsoc.signature import IoV2SingleReq, IoV2Sync
 from gvrun.parameter import TargetParameter
-from pulp.mxcore.mxcore import DEFAULT_INPUT_BLOCK_BYTES
+from pulp.mxcore.mxcore_v2 import DEFAULT_INPUT_BLOCK_BYTES
 
 
 class Testbench(gvsoc.systree.Component):
@@ -18,7 +19,7 @@ class Testbench(gvsoc.systree.Component):
     def __init__(self, parent, name, m, k, n, vs, reuse, npe, input_block_bytes=DEFAULT_INPUT_BLOCK_BYTES):
         super().__init__(parent, name)
 
-        self.add_sources(['pulp/mxcore/tb/testbench.cpp'])
+        self.add_sources(['tests/mxcore/tb_v2/testbench_v2.cpp'])
         memory_file = TargetParameter(self, name='memory_file', value='input.hex',
                                       description='RTL $readmemh input: 32-bit hex words').get_value()
         golden_file = TargetParameter(self, name='golden_file', value='',
@@ -26,8 +27,9 @@ class Testbench(gvsoc.systree.Component):
         input_name = Path(memory_file).name
         golden_name = ('result_' + input_name[len('data_memory_'):]
                        if input_name.startswith('data_memory_') else f'result_{Path(input_name).stem}.txt')
+        model_dir = Path(__file__).resolve().parents[3] / 'pulp' / 'mxcore'
         golden_file = (Path(golden_file).expanduser().resolve() if golden_file
-                       else Path(__file__).resolve().parent.parent / 'testdata' / 'golden' / golden_name)
+                       else model_dir / 'testdata' / 'golden' / golden_name)
         input_format = TargetParameter(self, name='input', value='fp8',
                                        description='MXCore input format').get_value()
         output_format = TargetParameter(self, name='output', value='fp8',
@@ -61,7 +63,7 @@ class Testbench(gvsoc.systree.Component):
             raise ValueError('MXCore stall_seed must be an integer in [0,2147483647]')
 
         output_file = TargetParameter(self, name='output_file',
-                                      value=str(Path(__file__).resolve().parent / 'output_tb/benchmark_input/output.txt'),
+                                      value=str(Path(__file__).resolve().parent / 'output_tb_v2/benchmark_input/output.txt'),
                                       description='MXCore output as 32-bit hex words').get_value()
 
         self.add_properties(self.get_format_config(input_format, output_format))
@@ -134,7 +136,7 @@ class Testbench(gvsoc.systree.Component):
                     output_control=output_control, result_bits=result_bits)
 
     def o_DUT_INPUT(self, itf: gvsoc.systree.SlaveItf):
-        self.itf_bind('mmio', itf, signature='io')
+        self.itf_bind('mmio', itf, signature=IoV2Sync())
 
     def o_DUT_RESET(self, itf: gvsoc.systree.SlaveItf):
         self.itf_bind('dut_reset', itf, signature='wire<bool>')
@@ -143,7 +145,7 @@ class Testbench(gvsoc.systree.Component):
         return gvsoc.systree.SlaveItf(self, 'compute_completion', signature='wire<bool>')
 
     def i_MEMORY(self) -> gvsoc.systree.SlaveItf:
-        return gvsoc.systree.SlaveItf(self, 'memory', signature='io')
+        return gvsoc.systree.SlaveItf(self, 'memory', signature=IoV2SingleReq())
 
     def i_COMPLETION(self) -> gvsoc.systree.SlaveItf:
         return gvsoc.systree.SlaveItf(self, 'completion', signature='wire<bool>')

@@ -1,0 +1,4 @@
+// Little-endian. A = [1, 1], B columns = [1, 1], [-1, -1], [1, 1].
+22aa2222
+// One E8M0 scale of 1 for A and each B column.
+7f7f7f7f

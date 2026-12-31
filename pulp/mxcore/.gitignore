@@ -4,8 +4,6 @@
 /testdata/input/
 /testdata/golden/
 /work/regression/
-/tb/output_tb/
-/tb_v2/output_tb_v2/
 /build/
 
 # Local simulation waveforms and logs.
@@ -15,6 +13,3 @@
 *.log
 transcript
 modelsim.ini
-
-# Archived benchmark data.
-/tb/test1/

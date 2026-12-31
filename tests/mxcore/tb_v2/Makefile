@@ -4,7 +4,7 @@ GVSOC_WORKDIR ?= $(abspath $(GVSOC_ROOT)/build/mxcore_tb_v2)
 RTL_VCD ?= $(abspath $(GVSOC_ROOT)/../MXCore/mxcore-rtl/sim/build/wave_timing.vcd)
 RTL_COMPILE_TCL ?= $(abspath $(GVSOC_ROOT)/../MXCore/mxcore-rtl/sim/build/compile.tcl)
 memory_file ?= input.hex
-# Empty selects ../testdata/golden/result_<input suffix>.txt, derived from memory_file.
+# An empty golden_file selects the matching result in pulp/mxcore/testdata/golden.
 golden_file ?=
 input ?= fp8
 output ?= fp8
@@ -31,9 +31,6 @@ RTL_REPORT_DIR ?= $(abspath $(GVSOC_ROOT)/../MXCore/mxcore-rtl/sim/build/report)
 # A queue's manifest identifies the case even when it reuses a single job's inputs.
 jobs_arg = $(filter --parameter=soc/testbench/jobs_file=%,$(runner_args))
 case_id ?= $(if $(jobs_arg),$(patsubst benchmark_jobs_%,%,$(basename $(notdir $(jobs_arg)))),$(patsubst data_memory_%,%,$(basename $(notdir $(lastword $(memory_file))))))
-RUN_DIR := $(OUTPUT_DIR)$(if $(filter A%,$(case_id)),/old)/benchmark_$(case_id)
-VCD_DIR ?= $(RUN_DIR)
-VCD_FILE ?= $(VCD_DIR)/all.vcd
 # GNU make's abspath splits on spaces; each input here is a single file path.
 mxcore_abspath = $(if $(filter /%,$(firstword $(1))),$(1),$(CURDIR)/$(1))
 
@@ -44,14 +41,26 @@ export USE_GVRUN = 1
 export USE_GVRUN2 = 1
 export PYTHONDONTWRITEBYTECODE = 1
 
-.PHONY: all gvsoc run timing rtl-timing clean
+.PHONY: all build gvsoc run timing rtl-timing clean
 
 all: run
+
+build: gvsoc
 
 gvsoc:
 	$(MAKE) -C $(GVSOC_ROOT) TARGETS=my_system_v2 MODULES=$(CURDIR) BUILDDIR=$(GVSOC_WORKDIR)/build INSTALLDIR=$(GVSOC_WORKDIR)/install $(OPTIONS) build
 
+# gvtest sets "build" to a per-test directory and runs "make build" first.
+ifdef build
+RUN_DIR := $(build)/work
+else
+RUN_DIR := $(OUTPUT_DIR)$(if $(filter A%,$(case_id)),/old)/benchmark_$(case_id)
 run: gvsoc
+endif
+VCD_DIR ?= $(RUN_DIR)
+VCD_FILE ?= $(VCD_DIR)/all.vcd
+
+run:
 	mkdir -p "$(RUN_DIR)"
 	flock -n -o "$(RUN_DIR)/.run.lock" python3 "$(CURDIR)/report_timing.py" --case-dir "$(RUN_DIR)" \
 		$(if $(filter 1,$(vcd)),--vcd "$(RUN_DIR)/all.vcd" --save-vcd "$(VCD_FILE)",--no-vcd) --run \

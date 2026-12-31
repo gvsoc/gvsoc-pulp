@@ -16,14 +16,27 @@ For the Make/TB options below, use `e4m3` to select `fp8alt`.
 | `mxcore.{py,cpp,hpp}` | Component configuration and accelerator model using the `io` interface. |
 | `mxcore_v2.{py,cpp,hpp}` | Accelerator model using `io_v2`. |
 | `input_fmt.*`, `mxdotp.*`, `quantizer.*` | Shared format decoding, dot-product arithmetic, and output conversion. |
-| `tb/`, `tb_v2/` | Standalone testbenches for the two interfaces, with memory models, result checking, and timing reports. |
+| [tests/mxcore/tb](../../tests/mxcore/tb), [tests/mxcore/tb_v2](../../tests/mxcore/tb_v2) | Standalone testbenches for `io` and `io_v2`, with memory models, result checking, and timing reports. |
 | `PyGolden/` | Python reference model and input/golden test-data generators. |
 | `testdata/input/`, `testdata/golden/` | Shared generated memory images and expected results; ignored by Git. |
 
-## Quick start
+## Run the MXCore tests
 
-Install the GVSoC build/Python dependencies and PyGolden's `numpy` and `mpmath`.
-Run these commands from `pulp/mxcore` in the GVSoC PULP repository.
+With the GVSoC environment set up, run both tests from the PULP repository
+root (`gvsoc/pulp`).
+
+```sh
+gvtest --testset tests/testset.cfg --test pulp:mxcore run summary
+```
+
+`pulp:mxcore:io` and `pulp:mxcore:io_v2` check the same FP4 GEMM with
+`vs=1`, `npe=1`, and `reuse=1`. The input and expected output are included
+in [tests/mxcore](../../tests/mxcore).
+
+## Run a custom case
+
+Install PyGolden's `numpy` and `mpmath`. Run the remaining commands from
+`pulp/mxcore` in the PULP repository.
 
 The TB needs an input memory image containing 32-bit hexadecimal words and a
 golden file containing the expected output. If you need data for a particular
@@ -41,25 +54,24 @@ python3 -m PyGolden.tests --memory_export --data_type FP8 \
   --mx_block_size 32 --scale -4 4
 ```
 
-Build and run the `io_v2` testbench against the generated FP32 result. Replace
-`path/to/...` with the paths printed by PyGolden, selecting the FP32 golden file:
+Build and run the `io_v2` testbench against the generated FP32 result.
 
 ```sh
-make -C tb_v2 run m=4 k=32 n=4 vs=8 npe=4 reuse=4 input_block_bytes=32 \
+make -C ../../tests/mxcore/tb_v2 run m=4 k=32 n=4 vs=8 npe=4 reuse=4 input_block_bytes=32 \
   input=fp8 output=fp32 preload=0 case_id=smoke vcd=1 \
-  memory_file=path/to/memory.txt \
-  golden_file=path/to/golden.txt
+  memory_file="$PWD/testdata/input/nopreload/data_memory_FP8_VS8_MX4_O4_M4_K32_N4_BS32.txt" \
+  golden_file="$PWD/testdata/golden/nopreload/result/result_FP8_VS8_MX4_O4_M4_K32_N4_BS32.txt"
 ```
 
-Use `-C tb` for the `io` version. `make run` builds GVSoC, loads data, programs
+Use `-C ../../tests/mxcore/tb` for the `io` version. `make run` builds GVSoC, loads data, programs
 the DUT through MMIO, and checks the golden result. Expect
-`[TB] Golden check (PASS/FAIL): PASS`. File paths are relative to the selected TB.
+`[TB] Golden check (PASS/FAIL): PASS`. Make resolves relative file paths from the selected TB.
 
 This example writes `report.txt`, `output.txt`, and `all.vcd` to
-`tb_v2/output_tb_v2/benchmark_smoke/` (or `tb/output_tb/benchmark_smoke/`).
+`output_tb_v2/benchmark_smoke/` (or `output_tb/benchmark_smoke/`) inside the selected TB.
 `case_id=smoke` names this run and its output directory.
 `vcd=1` enables waveforms and cycle timing; the default is `0`.
-Re-read timing with `make -C tb_v2 timing case_id=smoke`.
+Re-read timing with `make -C ../../tests/mxcore/tb_v2 timing case_id=smoke`.
 
 ## Configuration
 
@@ -104,7 +116,7 @@ zero. Each job starts at a new byte. A 64-byte beat holds 128 Z values or
 Pass a JSON job list through `runner_args`:
 
 ```sh
-make -C tb_v2 run vs=8 npe=4 reuse=4 input_block_bytes=32 \
+make -C ../../tests/mxcore/tb_v2 run vs=8 npe=4 reuse=4 input_block_bytes=32 \
   runner_args="--parameter=soc/testbench/jobs_file=/absolute/path/to/jobs.json"
 ```
 

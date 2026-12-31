@@ -1,0 +1,11 @@
+/tb/build/
+/tb_v2/build/
+/tb/output_tb/
+/tb_v2/output_tb_v2/
+/tb/test1/
+*.vcd
+*.fst
+*.wlf
+*.log
+transcript
+modelsim.ini
