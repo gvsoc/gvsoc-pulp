@@ -32,11 +32,12 @@ class TcdmRequest : public vp::IoReq {
 
     TcdmRequest();
 
-    // Support byte addressing for unaligned accesses, e.g. small scale blocks.
     void prepare(bool byte_addressed);
+    // Support byte addressing for unaligned accesses, e.g. small scale blocks.
     bool is_byte_addressed() const { return byte_addressed; }
 
-    // Allow MXCore to cancel a pending TCDM request before grant.
+    // Attempt to cancel a pending TCDM request before grant.
+    // For a synchronous soft clear, preserve any grant occurring on the same clock edge.
     bool try_withdraw(bool after_clock_edge);
     void set_withdraw_callback(Withdraw callback, void *context) {
         this->withdraw_callback = callback;
@@ -54,11 +55,16 @@ class BBuffer {
   public:
     using Row = std::vector<uint8_t>;
 
+    // Configure the TCDM beat width, buffer row width and reuse factors.
+    // Each row is consumed reuse * scale_factor times before being released.
+    // A short scale matrix uses only the first slice of a beat.
     void configure(unsigned beat_bytes, unsigned row_bytes, unsigned reuse,
                    unsigned scale_factor, bool short_matrix = false);
 
     void clear();
 
+    // Check whether the buffer is ready to consume the current input beat.
+    // In slice mode, the beat is held until its last required slice is loaded.
     bool input_ready(bool input_valid) const;
 
     bool valid() const {
@@ -72,6 +78,8 @@ class BBuffer {
     }
 
     // Update the buffer and return true when the HCI FIFO can remove the current beat.
+    // beat: Current TCDM response data, or nullptr if no input is available.
+    // consume_row: The compute engine uses the current buffer row on this cycle.
     bool clock(const uint8_t *beat, bool consume_row);
 
   private:
@@ -99,8 +107,8 @@ class BBuffer {
     unsigned write_row = 0; // Row to load from TCDM
     unsigned read_row = 0;  // Row to supply to the compute engine
 
-    unsigned write_word = 0;  // Beats already loaded into the current row
-    unsigned write_slice = 0; // Next slice to read from the current beat
+    unsigned write_word = 0;  // Merge mode: number of beats already loaded into the current row
+    unsigned write_slice = 0; // Slice mode: index of the next row to extract from the current beat
 
     unsigned reuse_count = 0; // Number of A rows processed
     unsigned scale_count = 0; // Number of K chunks processed with the same scale
@@ -137,11 +145,27 @@ struct HciFifo {
         return requests.empty() && responses.empty() && held_response < 0;
     }
 
+    // Check whether the request FIFO can accept a new request.
     bool request_push_ready(int64_t cycle) const;
     void push_request(unsigned slot, int64_t cycle);
+    // Remove the granted request and record the grant cycle.
     void pop_request(unsigned slot, int64_t cycle);
 
     // Check whether a new request can be issued without overflowing the response FIFO.
+    //
+    // Example with one free entry and an incoming response (slot 5).
+    //
+    //                                 Response FIFO
+    // Consumer ready         Before edge       After edge       Issue
+    //
+    //      Yes               [ 3 | - ]   ───►  [ 5 | - ]        Yes
+    //                          Pop 3, push 5
+    //
+    //      No                [ 3 | - ]   ───►  [ 3 | 5 ]        No
+    //                          Push 5 only
+    //
+    // The last free entry must be reserved for the incoming response
+    // if the consumer cannot pop the current head.
     bool can_issue(bool response_valid, bool consumer_ready) const;
 
     // Update the response FIFO using its state before the clock edge.

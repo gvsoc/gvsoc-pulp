@@ -13,11 +13,31 @@
 
 namespace mxcore {
 
+// IoReq(uint64_t addr, uint8_t *data, uint64_t size, bool is_write)
+TcdmRequest::TcdmRequest() : vp::IoReq(0, nullptr, 0, false) {}
+
+void TcdmRequest::prepare(bool byte_addressed) {
+    vp::IoReq::prepare();
+    this->byte_addressed = byte_addressed;
+    set_withdraw_callback(nullptr, nullptr);
+}
+
+bool TcdmRequest::try_withdraw(bool after_clock_edge) {
+    if (!this->withdraw_callback ||
+        !this->withdraw_callback(this->withdraw_context, this, after_clock_edge)) {
+        return false;
+    }
+
+    set_withdraw_callback(nullptr, nullptr);
+    return true;
+}
+
 void BBuffer::configure(unsigned beat_bytes, unsigned row_bytes, unsigned reuse, unsigned scale_factor,
                         bool short_matrix) {
     if (!beat_bytes || !row_bytes || !reuse || !scale_factor ||
         (beat_bytes >= row_bytes ? beat_bytes % row_bytes : row_bytes % beat_bytes)) {
-        throw std::invalid_argument("MXCore B buffer requires integral row/beat widths");
+        throw std::invalid_argument("MXCore B buffer requires nonzero parameters and an "
+                                    "integer ratio between row and beat widths");
     }
 
     this->beat_bytes = beat_bytes;
@@ -26,6 +46,7 @@ void BBuffer::configure(unsigned beat_bytes, unsigned row_bytes, unsigned reuse,
     this->scale_factor = scale_factor;
     this->short_matrix = short_matrix;
 
+    // Initialize both buffer rows with row_bytes zero-valued elements.
     for (auto &row : this->rows) {
         row.assign(row_bytes, 0);
     }
@@ -41,10 +62,11 @@ void BBuffer::clear() {
 }
 
 bool BBuffer::input_ready(bool input_valid) const {
+    // Prevent overwriting a full row before it is consumed.
     if (this->full[this->write_row]) {
         return false;
     }
-
+    // If Slice Mode
     if (this->row_bytes < this->beat_bytes) {
         // Hold the beat until its last slice. A short scale matrix uses only the first slice.
         return input_valid &&
@@ -63,7 +85,8 @@ const BBuffer::Row &BBuffer::peek() const {
 }
 
 bool BBuffer::clock(const uint8_t *beat, bool consume_row) {
-    // Both ports sample the old full bits. A row freed here can be refilled on the next edge.
+    // Check row availability before updating the buffer.
+    // A released row cannot be refilled until the next clock cycle.
     const bool valid_before = this->valid();
     const bool load = beat && !this->full[this->write_row];
     const bool consume_beat = beat && this->input_ready(true);
@@ -72,15 +95,18 @@ bool BBuffer::clock(const uint8_t *beat, bool consume_row) {
         throw std::logic_error("MXCore B buffer consumption without valid");
     }
 
+    // Write side: load incoming data into the current write row.
     if (load) {
         Row &row = this->rows[this->write_row];
 
         if (this->row_bytes < this->beat_bytes) {
+            // Slice mode: split one input beat into multiple buffer rows.
             std::copy_n(beat + this->write_slice * this->row_bytes, this->row_bytes, row.begin());
             this->full[this->write_row] = true;
             this->write_row ^= 1;
             this->write_slice = consume_beat ? 0 : this->write_slice + 1;
         } else {
+            // Merge mode: assemble one buffer row from one or more input beats.
             std::copy_n(beat, this->beat_bytes, row.begin() + this->write_word * this->beat_bytes);
             if (++this->write_word == this->row_bytes / this->beat_bytes) {
                 this->write_word = 0;
@@ -90,7 +116,8 @@ bool BBuffer::clock(const uint8_t *beat, bool consume_row) {
         }
     }
 
-    // B advances after REUSE rows of A. Its scales can span several K chunks.
+    // Read side: release the current row after reuse * scale_factor consumptions.
+    // B is reused across REUSE rows of A, while its scales may span multiple K chunks.
     if (consume_row && ++this->reuse_count == this->reuse) {
         this->reuse_count = 0;
         if (++this->scale_count == this->scale_factor) {
@@ -111,8 +138,8 @@ void HciFifo::clear() {
 }
 
 bool HciFifo::request_push_ready(int64_t cycle) const {
-    // A grant callback can pop a request before the FSM runs. Count that slot
-    // as occupied until the next edge.
+    // A full RTL FIFO cannot push and pop in the same cycle.
+    // Count any request already popped this cycle as still occupying its entry.
     return requests.size() + unsigned(request_popped_at == cycle) < Depth;
 }
 
@@ -161,26 +188,6 @@ int HciFifo::clock_response(int arrival, bool consumer_ready) {
     }
 
     return popped;
-}
-
-TcdmRequest::TcdmRequest()
-    : vp::IoReq(0, nullptr, 0, false) {
-}
-
-void TcdmRequest::prepare(bool byte_addressed) {
-    vp::IoReq::prepare();
-    this->byte_addressed = byte_addressed;
-    set_withdraw_callback(nullptr, nullptr);
-}
-
-bool TcdmRequest::try_withdraw(bool after_clock_edge) {
-    if (!this->withdraw_callback ||
-        !this->withdraw_callback(this->withdraw_context, this, after_clock_edge)) {
-        return false;
-    }
-
-    set_withdraw_callback(nullptr, nullptr);
-    return true;
 }
 
 /************************************************************
@@ -351,6 +358,7 @@ MXCore::MXCore(vp::ComponentConf &config)
       wave_preload_count(*this, "timing/preload_count", 32, true, 0),
       wave_events(*this, "timing/events", 2),
       dotp(get_js_config()->get("vector_size")->get_int()) {
+
     this->tcdm_bank_width = get_js_config()->get("tcdm_bank_width")->get_int();
     this->tcdm_bank_number = get_js_config()->get("tcdm_bank_number")->get_int();
     this->vs = get_js_config()->get("vector_size")->get_int();
