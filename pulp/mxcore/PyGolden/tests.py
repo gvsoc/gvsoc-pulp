@@ -19,12 +19,10 @@ def gemm_mxcore_vector_gen(folder_path=default_path, data_type="FP8", acc_data_t
     effective_block_size = block_size
     if not 2 <= block_size <= 1024 or block_size & (block_size - 1):
         raise ValueError("Input MX block size must be a power of two in [2, 1024] bytes.")
-    if not 2 <= mxdotp_vector_size <= 1024 or mxdotp_vector_size & (mxdotp_vector_size - 1):
-        raise ValueError("VS must be a power of two in [2, 1024] bytes.")
+    if not 1 <= mxdotp_vector_size <= 1024 or mxdotp_vector_size & (mxdotp_vector_size - 1):
+        raise ValueError("VS must be a power of two in [1, 1024] bytes.")
     if memory_data_width != 32:
         raise ValueError("The GVSOC testbench requires 32-bit memory words.")
-    if data_type == "FP4" and (mxdotp_vector_size % 2 != 0):
-        raise ValueError("FP4 mode requires an even MXDOTP vector size (VS). Note: effective vector= 2*VS due to 4-bit packing.")
 
     if data_type == "FP4":
         # FP4 consumes two 4-bit values per logical lane, so the effective operand
@@ -136,6 +134,7 @@ def gemm_mxcore_multi_job_gen(jobs, name, folder_path=default_path, l1_kib=128, 
         seed      = job.get("seed", j)
 
         dst_bits  = {"FP32": 32, "BF16": 16, "MXFP8": 8, "MXFP8ALT": 8, "MXFP4": 4}[output]
+        result_bytes = (mdim * ndim * dst_bits + 7) // 8
         is_mx_out = output in ("MXFP8", "MXFP8ALT", "MXFP4")
         output_block_size = min(32, num_mx_units)
         sc_bytes = (mdim * ndim // output_block_size) if is_mx_out else 0
@@ -143,7 +142,7 @@ def gemm_mxcore_multi_job_gen(jobs, name, folder_path=default_path, l1_kib=128, 
         if kind == "quant":
             a_bytes = b_bytes = sa_bytes = sb_bytes = 0
             c_bytes = mdim * ndim * (16 if input_fmt == "BF16" else 32) // 8
-            c_words = c_bytes // line_bytes
+            c_words = (c_bytes + line_bytes - 1) // line_bytes
             files = quantizer_standalone_gen(
                 folder_path=folder_path,
                 input_fmt=input_fmt,
@@ -165,7 +164,7 @@ def gemm_mxcore_multi_job_gen(jobs, name, folder_path=default_path, l1_kib=128, 
             b_bytes  = kdim * ndim * src_bits // 8
             sa_bytes = mdim * k_blocks
             sb_bytes = ndim * k_blocks
-            c_bytes  = mdim * ndim * (32 if preload else dst_bits) // 8
+            c_bytes  = mdim * ndim * 4 if preload else result_bytes
             c_words  = (c_bytes // line_bytes) if preload else 0
             files = gemm_mxcore_vector_gen(
                 folder_path=folder_path,
@@ -189,6 +188,8 @@ def gemm_mxcore_multi_job_gen(jobs, name, folder_path=default_path, l1_kib=128, 
 
         with open(files["memory"]) as f:
             mem_bytes = sum(1 for line in f if line.strip()) * line_bytes
+        # Only the input file is word padded. Keep byte offsets within the image unchanged.
+        expected_mem_bytes += (-expected_mem_bytes) % line_bytes
         if mem_bytes != expected_mem_bytes:
             raise ValueError(f"Job {j}: memory image is {mem_bytes} B, expected {expected_mem_bytes} B")
 
@@ -213,7 +214,7 @@ def gemm_mxcore_multi_job_gen(jobs, name, folder_path=default_path, l1_kib=128, 
 
         result_file  = {"FP32": files["result"], "BF16": files["result_bf16"], "MXFP8": files["result_mx"],
                         "MXFP8ALT": files["result_mxfp8alt"], "MXFP4": files["result_mxfp4"]}[output]
-        result_lines = mdim * ndim * dst_bits // 8 // line_bytes
+        result_lines = (result_bytes + line_bytes - 1) // line_bytes
 
         rows.append((j, half, int(kind == "quant"), int(kind == "quant" and input_fmt == "BF16"), mdim, kdim, ndim, int(preload),
                      int(output == "MXFP4"), int(output == "MXFP8ALT"), int(output == "MXFP8"), int(output == "BF16"),
@@ -255,6 +256,8 @@ def _random_fp32_block(rng, block_size):
 
 
 def quantizer_standalone_gen(folder_path=default_path, input_fmt="FP32", mdim=128, ndim=128, num_mx_units=32, num_out_buffers=64, block_size=32, seed=None, memory_data_width=32, job_tag=""):
+    # Each output row starts a fresh scale group, including single-PE rows.
+    block_size = min(block_size, num_mx_units)
     rng = random.Random(seed)
     words = []
     for _ in range(mdim * ndim // block_size):
