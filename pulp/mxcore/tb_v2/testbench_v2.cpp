@@ -247,7 +247,7 @@ private:
 
         job.result_bits = config->get_child_int("result_bits");
         job.scale_bytes = job.result_bits <= 8 ? job.m * b_col_tiles * output_groups_per_row : 0;
-        job.result_bytes = job.m * job.n * job.result_bits / 8;
+        job.result_bytes = mxcore::packed_bytes(job.m * job.n * job.result_bits);
 
         const unsigned c_input_bytes = job.standalone ? job.m * job.n * job.standalone_input_bits / 8
                                      : job.preload ? job.m * job.n * 4 : 0;
